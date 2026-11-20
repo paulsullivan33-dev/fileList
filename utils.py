@@ -6,6 +6,8 @@ import shutil
 import time
 from contextlib import contextmanager
 
+import worker_health
+
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 ARCHIVE_EXT = {".zip", ".tar", ".gz", ".tgz", ".7z"}
 
@@ -104,6 +106,37 @@ def safe_join(root, *parts):
     if real_candidate == real_root or real_candidate.startswith(real_root + os.sep):
         return real_candidate
     return None
+
+
+def measure(path):
+    """Total byte size of a file or folder tree, ignoring symlinks.
+
+    Shared by the job worker and remote copies so a transfer is always
+    sized the same way. Reports worker activity while walking, so a big
+    tree does not look like a hung worker.
+    """
+    if os.path.islink(path):
+        return 0
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for root, directories, files in os.walk(path, followlinks=False):
+        worker_health.checkpoint()
+        directories[:] = [name for name in directories if not os.path.islink(os.path.join(root, name))]
+        for name in files:
+            worker_health.checkpoint()
+            item = os.path.join(root, name)
+            if not os.path.islink(item):
+                total += os.path.getsize(item)
+    return total
+
+
+def remove(path):
+    """Remove a file or a whole folder tree."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
 
 
 # -------------------------------------------------------------------

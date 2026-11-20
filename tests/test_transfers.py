@@ -152,7 +152,7 @@ class TransferCostTests(unittest.TestCase):
 
     def test_same_filesystem_move_does_not_walk_the_moved_folder_again(self):
         job = self.folder_job("move")
-        with patch.object(job_worker, "_measure", wraps=job_worker._measure) as measure:
+        with patch.object(job_worker, "measure", wraps=job_worker.measure) as measure:
             stored = self.run_worker(job)
         self.assertEqual(stored["status"], "complete", stored["error"])
         self.assertEqual([call.args[0] for call in measure.call_args_list], [str(self.source / "album")])
@@ -161,7 +161,7 @@ class TransferCostTests(unittest.TestCase):
 
     def test_copy_walks_each_item_once_and_checks_space_once_per_tree(self):
         job = self.folder_job("copy")
-        with patch.object(job_worker, "_measure", wraps=job_worker._measure) as measure, \
+        with patch.object(job_worker, "measure", wraps=job_worker.measure) as measure, \
                 patch.object(job_worker, "ensure_free_space") as space:
             stored = self.run_worker(job)
         self.assertEqual(stored["status"], "complete", stored["error"])

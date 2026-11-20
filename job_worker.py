@@ -16,7 +16,7 @@ import config_loader
 import job_store
 import operation_log
 import worker_health
-from utils import FreeSpaceGuard, authorize_job, current_user_groups, ensure_free_space, is_safe_path, is_safe_segment, safe_dir_index, safe_join, transfer_item, resolve_job_directory
+from utils import FreeSpaceGuard, authorize_job, current_user_groups, ensure_free_space, is_safe_path, is_safe_segment, measure, remove, safe_dir_index, safe_join, transfer_item, resolve_job_directory
 
 
 CHUNK_SIZE = 4 * 1024 * 1024
@@ -112,22 +112,6 @@ def _check_cancel(job_id):
         raise JobCancelled("Cancelled by user.")
 
 
-def _measure(path):
-    if os.path.islink(path):
-        return 0
-    if os.path.isfile(path):
-        return os.path.getsize(path)
-    total = 0
-    for root, directories, files in os.walk(path, followlinks=False):
-        worker_health.checkpoint()
-        directories[:] = [name for name in directories if not os.path.islink(os.path.join(root, name))]
-        for name in files:
-            worker_health.checkpoint()
-            item = os.path.join(root, name)
-            if not os.path.islink(item):
-                total += os.path.getsize(item)
-    return total
-
 
 class Progress:
     def __init__(self, job, job_path, total):
@@ -208,19 +192,13 @@ def _copy_tree(source, destination, progress, space=None):
         shutil.copystat(root, target_root, follow_symlinks=False)
 
 
-def _remove(path):
-    if os.path.isdir(path) and not os.path.islink(path):
-        shutil.rmtree(path)
-    else:
-        os.remove(path)
-
 
 def _copy_staged(source, destination, progress, size=None):
     """Copy via a hidden staging name, then publish. `size` is the source's
     measured size when the caller already walked it (saves a second walk)."""
     if os.path.lexists(destination):
         raise FileExistsError(f"Destination already exists: {os.path.basename(destination)}")
-    ensure_free_space(os.path.dirname(destination), _measure(source) if size is None else size)
+    ensure_free_space(os.path.dirname(destination), measure(source) if size is None else size)
     temporary = os.path.join(
         os.path.dirname(destination),
         f".{os.path.basename(destination)}.{uuid.uuid4().hex}.partial",
@@ -242,7 +220,7 @@ def _copy_staged(source, destination, progress, size=None):
         job_store.update(progress.path, temporary_path=None)
     except Exception:
         if os.path.lexists(temporary):
-            _remove(temporary)
+            remove(temporary)
         raise
 
 
@@ -296,7 +274,7 @@ def _run_transfer(job, path, directories):
     for name, (source, _) in zip(job["source"]["names"], items):
         job_store.start_item(path, name)
         with transfer_item(name):
-            sizes.append(_measure(source))
+            sizes.append(measure(source))
     total = sum(sizes)
     job_store.update(path, current_name=None)
     if job["operation"] == "copy":
@@ -321,7 +299,7 @@ def _run_transfer(job, path, directories):
             _copy_staged(source, destination, progress, size)
             if job["operation"] == "move":
                 try:
-                    _remove(source)
+                    remove(source)
                 except OSError as error:
                     raise OSError(
                         "Destination completed, but source removal failed; both copies remain: "

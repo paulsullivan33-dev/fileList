@@ -122,7 +122,21 @@ def register(app, directories):
         state = login_attempts.get(key)
         return bool(state and state["locked_until"] > now)
 
+    def prune_login_attempts(now):
+        # Entries that are neither locked nor inside the current window can
+        # never affect a future decision; drop them so one failed sign-in
+        # per address does not leave a permanent entry behind.
+        stale = [
+            candidate
+            for candidate, state in login_attempts.items()
+            if state["locked_until"] <= now
+            and now - state["first_failure"] >= login_window_seconds
+        ]
+        for candidate in stale:
+            del login_attempts[candidate]
+
     def record_failed_login(key, now):
+        prune_login_attempts(now)
         state = login_attempts.get(key)
         if state is None or now - state["first_failure"] >= login_window_seconds:
             state = {"failures": 0, "first_failure": now, "locked_until": 0}

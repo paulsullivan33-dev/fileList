@@ -9,9 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
-# Shared with local transfers so measuring and source removal stay identical.
-from job_worker import _measure, _remove as _remove_source
-from utils import is_safe_path, is_safe_segment, remote_minimum_free_bytes, safe_dir_index, safe_join, user_can_access_directory, transfer_item, resolve_job_directory
+# Measuring and source removal are shared with local transfers via utils,
+# so a transfer is always sized and cleaned up the same way.
+from utils import is_safe_path, is_safe_segment, measure, remote_minimum_free_bytes, remove, safe_dir_index, safe_join, user_can_access_directory, transfer_item, resolve_job_directory
 
 
 RSYNC_PROGRESS = re.compile(r"(?:^|[\r\n])\s*([0-9][0-9,]*)\s+\d+%")
@@ -323,7 +323,7 @@ def run_job(job, job_path, directories, progress_class, check_cancel):
     for name, source in sources:
         job_store.start_item(job_path, name)
         with transfer_item(name):
-            total += _measure(source)
+            total += measure(source)
     job_store.update(job_path, current_name=None)
     progress = progress_class(job, job_path, total)
     job_store.update(job_path, progress_unit="bytes")
@@ -334,7 +334,7 @@ def run_job(job, job_path, directories, progress_class, check_cancel):
         job_store.start_item(job_path, name)
         with transfer_item(name):
             check()
-            item_total = _measure(source)
+            item_total = measure(source)
             item_completed = 0
 
             def report_progress(transferred):
@@ -379,7 +379,7 @@ def run_job(job, job_path, directories, progress_class, check_cancel):
                 # local original go. A removal failure is reported with both
                 # copies named, exactly like the local move.
                 try:
-                    _remove_source(source)
+                    remove(source)
                 except OSError as error:
                     raise OSError(
                         "Destination completed, but source removal failed; both copies remain: "
