@@ -97,7 +97,7 @@ class TransferTests(unittest.TestCase):
         self.assertEqual((self.target / "file.txt").read_bytes(), b"contents")
 
     def test_cancelled_current_item_is_remaining_not_failed(self):
-        job = self.job(names=["first.txt", "second.txt"])
+        self.job(names=["first.txt", "second.txt"])
         _, path = job_store.claim_next()
         job_store.complete_item(path, "first.txt")
         job_store.start_item(path, "second.txt")
@@ -110,7 +110,7 @@ class TransferTests(unittest.TestCase):
         self.assertTrue(summary["can_retry"])
 
     def test_fully_completed_late_cancellation_has_no_retry_button(self):
-        job = self.job()
+        self.job()
         _, path = job_store.claim_next()
         job_store.complete_item(path, "file.txt")
         cancelled = job_store.finish(path, "cancelled", "Late cancellation")
@@ -119,7 +119,7 @@ class TransferTests(unittest.TestCase):
             job_store.retry_selection(cancelled)
 
     def test_completed_conversion_cannot_be_retried_after_late_cancellation(self):
-        job = self.job("convert")
+        self.job("convert")
         _, path = job_store.claim_next()
         job_store.complete_item(path, "file.txt")
         cancelled = job_store.finish(path, "cancelled", "Late cancellation")
@@ -127,7 +127,7 @@ class TransferTests(unittest.TestCase):
             job_store.retry_selection(cancelled)
 
     def test_running_summary_distinguishes_current_and_unstarted(self):
-        job = self.job(names=["first.txt", "second.txt"])
+        self.job(names=["first.txt", "second.txt"])
         _, path = job_store.claim_next()
         job_store.start_item(path, "first.txt")
         summary = job_store.item_summary(job_store.read_path(path))

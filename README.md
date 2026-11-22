@@ -46,6 +46,12 @@ or show the wrong files. Verify the mapping by opening the URL for a known file
 in your browser. The URL must be reachable from the browser, not just the fileList
 server. Configure file-server authentication and permissions separately.
 
+A directory entry may also carry an optional `upload_extensions` list of
+extra file extensions that uploads (and the create-text route) accept in
+that directory only, on top of the built-in allowlist — for example
+`"upload_extensions": [".epub", ".cbz"]` on a comics folder. The built-in
+list stays deny-by-default everywhere else; see `directories.example.json`.
+
 Create your own user, with groups matching the configured destinations:
 
 ```bash
@@ -151,6 +157,23 @@ python -c "from werkzeug.security import generate_password_hash; print(generate_
 
 Paste the generated value into `users.json`; never store a plain-text password there.
 Keep `users.json` private to the account that runs fileList (`chmod 600 users.json`).
+
+**Session secret.** Set the `FLASK_SECRET_KEY` environment variable in the
+service or shell that starts fileList — that is the recommended way to
+manage the key that signs sign-in cookies. When it is not set, fileList
+generates a key once and stores it in `.flask_session_key` beside the code,
+which keeps sessions valid across restarts but leaves the secret sitting in
+the application folder. Rotating the key (either way) signs everyone out.
+
+**Reverse proxies and sign-in throttling.** Repeated failed sign-ins lock
+an account briefly (`LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`,
+`LOGIN_LOCK_SECONDS`). The lock is keyed on the username *and* the peer
+address, so one person's failures do not lock a different account arriving
+from the same address. fileList does not trust `X-Forwarded-For`: behind a
+reverse proxy the peer address it sees is the proxy's own, so a lock earned
+by hammering one account applies to that account for everyone arriving
+through the proxy until it expires. Keep `LOGIN_LOCK_SECONDS` modest if
+you front fileList with a proxy.
 `manage_user.py` sets that mode on every save, and `tools/check_config.py` warns
 when the file is readable by other accounts.
 

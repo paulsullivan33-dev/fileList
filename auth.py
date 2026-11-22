@@ -115,8 +115,14 @@ def register(app, directories):
     login_window_seconds = _setting("LOGIN_WINDOW_SECONDS", 300)
     login_lock_seconds = _setting("LOGIN_LOCK_SECONDS", 300)
 
-    def login_key():
-        return request.remote_addr or "unknown"
+    def login_key(username):
+        # Keyed on account AND address: behind a shared NAT or reverse
+        # proxy, one person's failures must not lock everyone else out,
+        # and a lock follows the account only from the address that
+        # earned it. The app does not trust X-Forwarded-For, so without
+        # a proxy that rewrites the peer address, the address seen here
+        # is the proxy's own (see README, "Reverse proxies").
+        return f"{username}\n{request.remote_addr or 'unknown'}"
 
     def login_locked(key, now):
         state = login_attempts.get(key)
@@ -183,7 +189,7 @@ def register(app, directories):
         if request.method == "POST":
             username = (request.form.get("username") or "").strip()
             password = request.form.get("password") or ""
-            key = login_key()
+            key = login_key(username)
             now = time.monotonic()
             if login_locked(key, now):
                 return render_template_string(

@@ -94,7 +94,6 @@ def _read_record():
 
 
 def status(now=None):
-    import job_store
     now = time.time() if now is None else now
     try:
         data = _read_record()

@@ -16,6 +16,10 @@ class Directory:
     name: str
     group: str
     id: str = ""
+    # Extra upload extensions allowed in this directory only, on top of the
+    # global allowlist (e.g. (".epub", ".cbz") for a comics folder). The
+    # global list stays deny-by-default everywhere else.
+    upload_extensions: tuple = ()
 
     @property
     def stable_id(self):
@@ -57,6 +61,13 @@ def read_directories(config_path):
         if name is not None and not isinstance(name, str):
             errors.append(f"{label}: name must be a string.")
             continue
+        raw_extensions = entry.get("upload_extensions", [])
+        if (not isinstance(raw_extensions, list)
+                or any(not isinstance(value, str) or not re.fullmatch(r"\.[a-z0-9]+", value.lower())
+                       for value in raw_extensions)):
+            errors.append(f"{label}: upload_extensions must be a list of extensions like \".epub\".")
+            continue
+        upload_extensions = tuple(sorted({value.lower() for value in raw_extensions}))
         root_path = Path(root).expanduser()
         if not root_path.is_absolute():
             root_path = config_path.parent / root_path
@@ -71,7 +82,8 @@ def read_directories(config_path):
         except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{label}: cannot inspect {root_path}: {error}")
             continue
-        directory = Directory(str(root_path), url, name or root_path.name or str(root_path), group, identifier)
+        directory = Directory(str(root_path), url, name or root_path.name or str(root_path), group, identifier,
+                              upload_extensions)
         if directory.stable_id in identifiers:
             errors.append(f"Duplicate directory ID: {directory.stable_id} ({label})")
             continue

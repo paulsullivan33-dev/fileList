@@ -146,7 +146,8 @@ def selector_html(index, path, names, local_tabs=""):
     from flask import session
     from flask_wtf.csrf import generate_csrf
 
-    escape = lambda value: html.escape(str(value), quote=True)
+    def escape(value):
+        return html.escape(str(value), quote=True)
     error_html = ""
     try:
         destinations = [d for d in load_destinations() if d["group"] in session.get("groups", [])]
@@ -328,7 +329,8 @@ def run_job(job, job_path, directories, progress_class, check_cancel):
     progress = progress_class(job, job_path, total)
     job_store.update(job_path, progress_unit="bytes")
     ssh = ssh_command(destination)
-    check = lambda: check_cancel(job["job_id"])
+    def check():
+        return check_cancel(job["job_id"])
     quote = shlex.quote
     for ordinal, (name, source) in enumerate(sources):
         job_store.start_item(job_path, name)
@@ -337,7 +339,7 @@ def run_job(job, job_path, directories, progress_class, check_cancel):
             item_total = measure(source)
             item_completed = 0
 
-            def report_progress(transferred):
+            def report_progress(transferred, item_total=item_total):
                 nonlocal item_completed
                 current = min(max(transferred, 0), item_total)
                 if current > item_completed:

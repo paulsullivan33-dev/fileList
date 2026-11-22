@@ -1,10 +1,7 @@
 import os
-import re
-import shutil
 import tempfile
-import uuid
 
-from flask import request, jsonify, abort, session
+from flask import request, jsonify, session
 import operation_log
 from werkzeug.utils import secure_filename
 from job_worker import _rename_without_replace
@@ -35,9 +32,13 @@ ALLOWED_EXTENSIONS = {
     ".iso", ".img", ".3mf",
 }
 
-# 500 MB per file, 2 GB per request
+# 500 MB per file, 1 GB per request. The request ceiling only needs to
+# hold a small batch of maximum-size files plus form overhead; uploads
+# stream to disk chunk by chunk, so a larger ceiling buys nothing but a
+# bigger spool file for a single request to churn through. For files
+# larger than MAX_FILE_SIZE, see the optional chunked route below.
 MAX_FILE_SIZE = configured_bytes("MAX_FILE_SIZE", 500 * 1024 * 1024)
-MAX_REQUEST_SIZE = configured_bytes("MAX_REQUEST_SIZE", 2 * 1024 * 1024 * 1024)
+MAX_REQUEST_SIZE = configured_bytes("MAX_REQUEST_SIZE", 1 * 1024 * 1024 * 1024)
 
 # Typed or pasted text (the create-text-file route). Generous enough for
 # a large pasted NZB, small enough to stay a text file, not an upload.
@@ -49,11 +50,11 @@ RESERVED_NAMES = {".", "..", ".htaccess", ".git", ".gitignore"}
 # -----------------------------------------------------------------
 # Helpers
 # -----------------------------------------------------------------
-def _allowed(filename):
+def _allowed(filename, extra_extensions=()):
     if not filename:
         return False
     ext = os.path.splitext(filename.lower())[1]
-    return ext in ALLOWED_EXTENSIONS
+    return ext in ALLOWED_EXTENSIONS or ext in extra_extensions
 
 
 def _sanitize(name):
@@ -93,12 +94,12 @@ def _fix_publish_mode(fileno):
         os.fchmod(fileno, 0o644)
 
 
-def _save_stream(fs, target_dir, max_size):
+def _save_stream(fs, target_dir, max_size, extra_extensions=()):
     """Stream a FileStorage to target_dir. Returns saved dict or raises."""
     name = _sanitize(fs.filename or "")
     if not name:
         raise ValueError("invalid filename")
-    if not _allowed(name):
+    if not _allowed(name, extra_extensions):
         raise ValueError(f"extension not allowed: {name}")
 
     descriptor, temporary = tempfile.mkstemp(prefix=".filelist-upload-", suffix=".partial", dir=target_dir)
@@ -185,7 +186,9 @@ def register(app, DIRECTORIES):
         if not is_safe_path(path):
             return jsonify({"success": False, "error": "Invalid path."})
 
-        root_dir, _ = DIRECTORIES[dir_index]
+        directory = DIRECTORIES[dir_index]
+        root_dir, _ = directory
+        extra_extensions = getattr(directory, "upload_extensions", ())
         target_dir = safe_join(root_dir, path)
         if target_dir is None or not os.path.isdir(target_dir):
             return jsonify({"success": False,
@@ -203,7 +206,7 @@ def register(app, DIRECTORIES):
         saved, errors = [], []
         for fs in files:
             try:
-                result = _save_stream(fs, target_dir, MAX_FILE_SIZE)
+                result = _save_stream(fs, target_dir, MAX_FILE_SIZE, extra_extensions)
                 saved.append(result)
                 operation_log.record(session.get("username"), "upload", "complete", source=fs.filename,
                                      destination=os.path.join(target_dir, result["name"]), item=result["name"])
@@ -228,7 +231,9 @@ def register(app, DIRECTORIES):
         if not is_safe_path(path):
             return jsonify({"success": False, "error": "Invalid path."})
 
-        root_dir, _ = DIRECTORIES[dir_index]
+        directory = DIRECTORIES[dir_index]
+        root_dir, _ = directory
+        extra_extensions = getattr(directory, "upload_extensions", ())
         target_dir = safe_join(root_dir, path)
         if target_dir is None or not os.path.isdir(target_dir):
             return jsonify({"success": False,
@@ -240,7 +245,7 @@ def register(app, DIRECTORIES):
         name = request.form.get("name", "") or ""
         if not is_safe_segment(name) or name in RESERVED_NAMES:
             return jsonify({"success": False, "error": "Invalid filename."})
-        if not _allowed(name):
+        if not _allowed(name, extra_extensions):
             return jsonify({"success": False,
                             "error": f"File type not allowed: {name}"})
 

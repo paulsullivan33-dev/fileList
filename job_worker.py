@@ -10,13 +10,11 @@ import sys
 import tempfile
 import time
 import uuid
-from pathlib import Path
-
 import config_loader
 import job_store
 import operation_log
 import worker_health
-from utils import FreeSpaceGuard, authorize_job, current_user_groups, ensure_free_space, is_safe_path, is_safe_segment, measure, remove, safe_dir_index, safe_join, transfer_item, resolve_job_directory
+from utils import FreeSpaceGuard, authorize_job, current_user_groups, ensure_free_space, is_safe_path, is_safe_segment, measure, remove, safe_join, transfer_item, resolve_job_directory
 
 
 CHUNK_SIZE = 4 * 1024 * 1024

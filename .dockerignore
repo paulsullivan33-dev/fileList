@@ -1,0 +1,14 @@
+.git
+__pycache__
+*.pyc
+.ruff_cache
+.mypy_cache
+.venv
+# Deployment configuration and secrets are mounted at run time,
+# never baked into the image.
+users.json
+directories.json
+.flask_session_key
+.config-backups
+run.log
+.filelist-run.pid

@@ -3,7 +3,6 @@ import html
 import json
 import shutil
 import sys
-import stat
 import urllib.parse
 import sqlite3
 import operation_log

@@ -136,7 +136,6 @@ def register(app, DIRECTORIES):
             # use replacement characters anywhere text is rendered as UTF-8.
             encoded = urllib.parse.quote_from_bytes(os.fsencode(name))
             display_name = _display_name(name)
-            item_path = os.path.join(full_path, name)
             is_dir = entry["is_dir"]
             ext = os.path.splitext(name.lower())[1]
 

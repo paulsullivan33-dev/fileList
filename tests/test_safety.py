@@ -244,7 +244,7 @@ class SafetyTests(unittest.TestCase):
                     users_path.write_text(json.dumps([
                         {"username": "tester", "groups": groups}]), encoding="utf-8")
                     with patch.object(job_worker.config_loader, "load_directories", return_value=self.directories), \
-                            patch.object(job_worker, "current_user_groups", side_effect=lambda owner: utils.current_user_groups(owner, users_path)), \
+                            patch.object(job_worker, "current_user_groups", side_effect=lambda owner, users_path=users_path: utils.current_user_groups(owner, users_path)), \
                             patch.object(job_worker, "_run_transfer") as transfer, \
                             patch.object(job_worker, "_run_conversion") as conversion:
                         self.assertTrue(job_worker.run_once())
@@ -295,7 +295,7 @@ class SafetyTests(unittest.TestCase):
                     {"directory_index": 0, "path": "", "names": [first, second]},
                     {"directory_index": 1, "path": "", "names": [first, second]})
                 original_check = job_worker._check_cancel
-                def cancel_after_first(job_id):
+                def cancel_after_first(job_id, target=target, first=first, original_check=original_check):
                     if (target / first).exists():
                         raise job_worker.JobCancelled("Interrupted after first item")
                     original_check(job_id)

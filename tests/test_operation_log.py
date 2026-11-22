@@ -76,7 +76,7 @@ class OperationLogTests(unittest.TestCase):
         self.assertEqual([row["item"] for row in operation_log.search("alice")], ["new"])
 
     def test_log_failure_does_not_break_job_completion(self):
-        job = job_store.create("copy", "alice", {"names": ["file.txt"]}, {})
+        job_store.create("copy", "alice", {"names": ["file.txt"]}, {})
         _, path = job_store.claim_next()
         with patch.object(operation_log, "_connect", side_effect=sqlite3.OperationalError("Busy")):
             with self.assertLogs("operation_log", level="WARNING"):

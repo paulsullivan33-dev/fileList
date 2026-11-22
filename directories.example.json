@@ -5,5 +5,13 @@
     "url": "https://files.example.com/storage",
     "name": "Storage",
     "group": "file-managers"
+  },
+  {
+    "id": "comics",
+    "root": "/srv/filelist/comics",
+    "url": "https://files.example.com/comics",
+    "name": "Comics",
+    "group": "file-managers",
+    "upload_extensions": [".epub", ".cbz", ".cbr"]
   }
 ]

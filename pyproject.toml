@@ -1,0 +1,29 @@
+# Lint/type configuration for fileList.
+#
+# Ruff is the gate: the rule set below is the one the codebase is kept
+# clean under (pycodestyle errors, pyflakes, and B023 — closures that
+# capture a loop variable without binding it, a bug class this project
+# has actually shipped). E501 (line length) is deliberately not
+# selected; several generated HTML/JS strings are clearer unbroken.
+[tool.ruff]
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B023"]
+
+[tool.ruff.lint.per-file-ignores]
+# The tools bootstrap sys.path before importing the application
+# modules, so their imports cannot sit at the top of the file.
+"tools/*.py" = ["E402"]
+
+# Mypy is advisory and scoped to the two modules whose callers pass
+# the most untyped data around (paths, job records, selections).
+# Run: mypy utils.py job_store.py
+[tool.mypy]
+# The application runs on 3.8+; mypy itself only supports checking
+# 3.10+ targets, so the checked types are written to the 3.10 dialect
+# and the two annotated modules use `from __future__ import
+# annotations` to stay importable on 3.8.
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true

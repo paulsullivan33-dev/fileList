@@ -1,6 +1,8 @@
+from __future__ import annotations
+
+import logging
 import os
 import json
-import html
 import urllib.parse
 import shutil
 import time
@@ -12,19 +14,28 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 ARCHIVE_EXT = {".zip", ".tar", ".gz", ".tgz", ".7z"}
 
 
-def configured_bytes(name, default):
-    """Read a non-negative byte setting without making a bad setting fatal."""
+def configured_bytes(name: str, default: int) -> int:
+    """Read a non-negative byte setting without making a bad setting fatal.
+
+    A malformed value falls back to the default, but no longer silently:
+    the warning is the only sign an operator gets that the setting they
+    exported is not the one in force.
+    """
     try:
         return max(0, int(os.environ.get(name, default)))
     except (TypeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Ignoring malformed %s=%r; using the default of %d bytes.",
+            name, os.environ.get(name), default,
+        )
         return default
 
 
-def minimum_free_bytes():
+def minimum_free_bytes() -> int:
     return configured_bytes("FILELIST_MIN_FREE_BYTES", 256 * 1024 * 1024)
 
 
-def remote_minimum_free_bytes():
+def remote_minimum_free_bytes() -> int:
     return configured_bytes("FILELIST_REMOTE_MIN_FREE_BYTES", minimum_free_bytes())
 
 
@@ -56,7 +67,7 @@ class FreeSpaceGuard:
         self.unchecked += nbytes
 
 
-def ensure_free_space(directory, required_bytes, reserve_bytes=None):
+def ensure_free_space(directory: str, required_bytes: int, reserve_bytes: int | None = None) -> None:
     """Fail before an operation consumes space needed by the application."""
     required = max(0, int(required_bytes))
     reserve = minimum_free_bytes() if reserve_bytes is None else max(0, int(reserve_bytes))
@@ -71,7 +82,7 @@ def ensure_free_space(directory, required_bytes, reserve_bytes=None):
 # -------------------------------------------------------------------
 # Path safety
 # -------------------------------------------------------------------
-def is_safe_segment(s):
+def is_safe_segment(s: object) -> bool:
     """A single path segment (no separators, no traversal)."""
     if not isinstance(s, str) or s in {"", ".", ".."}:
         return False
@@ -86,7 +97,7 @@ def is_safe_segment(s):
     return True
 
 
-def is_safe_path(p):
+def is_safe_path(p: str | None) -> bool:
     """A relative POSIX-style path made of safe segments."""
     if p is None or p == "":
         return True
@@ -95,7 +106,7 @@ def is_safe_path(p):
     return all(is_safe_segment(part) for part in parts)
 
 
-def safe_join(root, *parts):
+def safe_join(root: str, *parts: str) -> str | None:
     """Join parts to root and verify the result is still inside root.
 
     Returns the resolved absolute path, or None on escape attempt.
@@ -108,7 +119,7 @@ def safe_join(root, *parts):
     return None
 
 
-def measure(path):
+def measure(path: str) -> int:
     """Total byte size of a file or folder tree, ignoring symlinks.
 
     Shared by the job worker and remote copies so a transfer is always
@@ -131,7 +142,7 @@ def measure(path):
     return total
 
 
-def remove(path):
+def remove(path: str) -> None:
     """Remove a file or a whole folder tree."""
     if os.path.isdir(path) and not os.path.islink(path):
         shutil.rmtree(path)
@@ -161,7 +172,7 @@ def transfer_item(name):
         raise RuntimeError(f"Transfer failed for {name!r}: {error}") from error
 
 
-def format_size(num):
+def format_size(num: float) -> str:
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if num < 1024.0:
             return f"{num:.1f} {unit}" if unit != "B" else f"{num} {unit}"
@@ -169,7 +180,7 @@ def format_size(num):
     return f"{num:.1f} PB"
 
 
-def get_icon(name, is_dir):
+def get_icon(name: str, is_dir: bool) -> str:
     if is_dir:
         return "📁"
     ext = os.path.splitext(name.lower())[1]
@@ -182,7 +193,7 @@ def get_icon(name, is_dir):
     return "📎"
 
 
-def classify_row(name, is_dir):
+def classify_row(name: str, is_dir: bool) -> str:
     if name.startswith("."):
         return "row-hidden"
     if is_dir:
@@ -190,7 +201,7 @@ def classify_row(name, is_dir):
     return ""
 
 
-def is_subpath(child, parent):
+def is_subpath(child: str, parent: str) -> bool:
     try:
         rc = os.path.realpath(child)
         rp = os.path.realpath(parent)
@@ -199,9 +210,9 @@ def is_subpath(child, parent):
         return False
 
 
-def safe_dir_index(value, directories, default=0):
+def safe_dir_index(value: object, directories: list, default: int = 0) -> int | None:
     try:
-        i = int(value)
+        i = int(value)  # type: ignore[call-overload]  # any int()-able value; the except is the guard
     except (TypeError, ValueError):
         i = default
     if i < 0 or i >= len(directories):
@@ -209,7 +220,7 @@ def safe_dir_index(value, directories, default=0):
     return i
 
 
-def user_can_access_directory(directory, groups):
+def user_can_access_directory(directory, groups: list) -> bool:
     """A directory is available only to users in its configured group."""
     return bool(directory.group) and directory.group in groups
 
