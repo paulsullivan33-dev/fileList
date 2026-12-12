@@ -20,6 +20,7 @@ from utils import (
     classify_row,
     IMAGE_EXT,
     ARCHIVE_EXT,
+    EXTRACTABLE_EXT,
     warn_and_redirect,
     user_can_access_directory,
 )
@@ -195,7 +196,9 @@ def register(app, DIRECTORIES):
                 f"&path={urllib.parse.quote(path)}"
                 f"&name={encoded}"
             )
-            is_archive = ext in ARCHIVE_EXT
+            is_archive = ext in EXTRACTABLE_EXT or (
+                name.lower().endswith(".tar.gz")
+            )
             extract_link = ""
             if is_archive:
                 extract_params = (

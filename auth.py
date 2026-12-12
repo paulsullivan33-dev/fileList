@@ -109,6 +109,9 @@ def register(app, directories):
             secret_key = secrets.token_urlsafe(32)
             with open(secret_path, "w", encoding="utf-8") as secret_file:
                 secret_file.write(secret_key)
+            # The key forges any login if read; keep it owner-only
+            # (tightened 2026-12-12, was umask-default 664).
+            os.chmod(secret_path, 0o600)
     app.secret_key = secret_key
     login_attempts = {}
     login_max_attempts = _setting("LOGIN_MAX_ATTEMPTS", 5)

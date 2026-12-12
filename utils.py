@@ -12,6 +12,11 @@ import worker_health
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 ARCHIVE_EXT = {".zip", ".tar", ".gz", ".tgz", ".7z"}
+# Formats extract_archive can actually open (archive_ops.py handles zip
+# and tar; a ".gz" only works as a .tar.gz). .7z and plain .gz files get
+# the archive icon but no Extract link, instead of a job that always
+# fails (fixed 2026-12-12).
+EXTRACTABLE_EXT = {".zip", ".tar", ".tgz"}
 
 
 def configured_bytes(name: str, default: int) -> int:
