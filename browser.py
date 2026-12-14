@@ -5,6 +5,7 @@ import time
 import html
 import urllib.parse
 import folder_listing
+import markdown
 import worker_health
 
 from flask import abort, request, session
@@ -29,6 +30,32 @@ from utils import (
 def _display_name(name):
     """Return filesystem text that can always be emitted in a UTF-8 response."""
     return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+# Stylesheet for the /view_html page: big text and a single centered column,
+# because these pages are for reading whole documents on screen.
+_MD_VIEW_CSS = """
+body { font-family: Georgia, 'Times New Roman', serif; font-size: 21px;
+       line-height: 1.65; color: #1a1a1a; background: #fdfdfa; margin: 0; }
+main, .md-nav, .md-title { max-width: 900px; margin-left: auto; margin-right: auto;
+       padding-left: 24px; padding-right: 24px; }
+.md-nav { padding-top: 18px; font-size: 19px; }
+.md-title { font-size: 32px; margin-top: 10px; margin-bottom: 4px;
+       overflow-wrap: break-word; }
+main { padding-bottom: 48px; }
+h1 { font-size: 30px; } h2 { font-size: 26px; } h3 { font-size: 23px; }
+a { color: #0645ad; }
+table { border-collapse: collapse; margin: 16px 0; font-size: 19px; }
+th, td { border: 1px solid #888; padding: 6px 12px; text-align: left; }
+th { background: #eeeeee; }
+pre { background: #f2f2f2; border: 1px solid #cccccc; padding: 14px 16px;
+      overflow-x: auto; font-size: 17px; line-height: 1.45; }
+code { background: #f2f2f2; padding: 1px 5px; font-size: 0.92em; }
+pre code { background: transparent; padding: 0; }
+img { max-width: 100%; }
+blockquote { border-left: 4px solid #bbbbbb; margin-left: 0;
+             padding-left: 16px; color: #444444; }
+"""
 
 
 def _external_sites_html():
@@ -83,6 +110,50 @@ def register(app, DIRECTORIES):
         except OSError as error:
             return {"success": False, "error": f"Cannot calculate folder totals: {error}"}, 400
         return {"success": True, **result, "size": format_size(result["bytes"])}
+
+    @app.route("/view_html")
+    def view_html():
+        """Render one markdown file as a readable HTML page, on the fly."""
+        index = safe_dir_index(request.args.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.args.get("path", "")
+        name = request.args.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if not name.lower().endswith(".md"):
+            abort(400)
+        directory = DIRECTORIES[index]
+        full_path = safe_join(directory.root, os.path.join(path, name) if path else name)
+        if full_path is None or not os.path.isfile(full_path):
+            abort(404)
+        try:
+            with open(full_path, "r", encoding="utf-8", errors="replace") as md_file:
+                md_text = md_file.read()
+        except OSError:
+            abort(404)
+        # Paul's own files on his own LAN: render markdown fully, including
+        # any embedded HTML, matching how the raw file itself is served.
+        body_html = markdown.markdown(md_text, extensions=["tables", "fenced_code"])
+        display = _display_name(name)
+        back_url = "/?" + urllib.parse.urlencode({"dir": index, "path": path})
+        encoded_name = urllib.parse.quote_from_bytes(os.fsencode(name))
+        if path:
+            raw_url = f"{directory.url}/{urllib.parse.quote(path)}/{encoded_name}"
+        else:
+            raw_url = f"{directory.url}/{encoded_name}"
+        return (
+            "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+            f"<title>{html.escape(display)}</title>"
+            f"<style>{_MD_VIEW_CSS}</style></head><body>"
+            f"<nav class='md-nav'><a href='{html.escape(back_url, quote=True)}'>"
+            "&larr; Back to listing</a>"
+            f" &nbsp;|&nbsp; <a href='{html.escape(raw_url, quote=True)}'>"
+            "Download original</a></nav>"
+            f"<h1 class='md-title'>{html.escape(display)}</h1>"
+            f"<main>{body_html}</main>"
+            "</body></html>"
+        )
 
     @app.route("/")
     def index():
@@ -218,6 +289,15 @@ def register(app, DIRECTORIES):
                     f"onclick='convertVideo(this); return false'>Convert to MP4</a>"
                 )
 
+            view_html_link = ""
+            if not is_dir and ext == ".md":
+                view_params = (
+                    f"dir={dir_index}&path={urllib.parse.quote(path)}&name={encoded}"
+                )
+                view_html_link = (
+                    f" / <a href='/view_html?{view_params}'>View as HTML</a>"
+                )
+
             actions_html = (
                 f"<a href='{move_link}'>Move</a> / "
                 f"<a href='{copy_link}'>Copy</a> / "
@@ -228,6 +308,7 @@ def register(app, DIRECTORIES):
                 f"onclick='startRename(this); return false'>Rename</a>"
                 f"{extract_link}"
                 f"{convert_link}"
+                f"{view_html_link}"
             )
 
             row_class = classify_row(name, is_dir)
