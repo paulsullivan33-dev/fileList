@@ -58,6 +58,29 @@ blockquote { border-left: 4px solid #bbbbbb; margin-left: 0;
 """
 
 
+# Stylesheet for the /view_image page: the picture as large as the viewport
+# allows, one line of caption at the top, and a single big control bar along
+# the bottom (previous / back to listing / next). Buttons stay large because
+# this page is worked by eye and by thumb, not by precision clicking.
+_IMAGE_VIEW_CSS = """
+body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
+       margin: 0; display: flex; flex-direction: column; height: 100vh; }
+.viewer-caption { padding: 10px 18px; font-size: 22px; overflow-wrap: break-word; }
+.viewer-caption .position { color: #bbbbbb; }
+.viewer-main { flex: 1; min-height: 0; display: flex; align-items: center;
+       justify-content: center; }
+.viewer-main img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.viewer-bar { display: flex; align-items: center; justify-content: center;
+       gap: 28px; padding: 16px; background: #1d1d1d;
+       border-top: 1px solid #444444; }
+.viewer-bar a, .viewer-bar .disabled { font-size: 30px; line-height: 1;
+       padding: 14px 34px; border-radius: 8px; }
+.viewer-bar a { background: #2e6b34; color: white; text-decoration: none; }
+.viewer-bar a.listing { background: #33506e; font-size: 24px; }
+.viewer-bar .disabled { background: #2a2a2a; color: #777777; }
+"""
+
+
 def _external_sites_html():
     """Load and render configured HTTP(S) links."""
     config_path = os.path.join(os.path.dirname(__file__), "external_sites.json")
@@ -155,6 +178,106 @@ def register(app, DIRECTORIES):
             "</body></html>"
         )
 
+    @app.route("/view_image")
+    def view_image():
+        """Show one image full size, stepping through the folder's images.
+
+        Previous/next follow the listing's own order (its search text and
+        sort choices included) across the whole folder, and the middle
+        button returns to the exact listing page the image was opened from.
+        """
+        index = safe_dir_index(request.args.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.args.get("path", "")
+        name = request.args.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        directory = DIRECTORIES[index]
+        full_path = safe_join(directory.root, os.path.join(path, name) if path else name)
+        if full_path is None or not os.path.isfile(full_path):
+            abort(404)
+        folder = safe_join(directory.root, path)
+        if folder is None:
+            abort(400)
+        try:
+            sequence = [
+                candidate
+                for candidate in folder_listing.ordered_files(
+                    folder, request.args.get("q", ""),
+                    request.args.get("sort", 1), request.args.get("order", "asc"))
+                if os.path.splitext(candidate.lower())[1] in IMAGE_EXT
+            ]
+        except OSError:
+            sequence = []
+        if name not in sequence:
+            # Opened from somewhere other than this folder's listing (or the
+            # search text excludes it): show the image on its own rather
+            # than failing.
+            sequence = [name]
+        position = sequence.index(name)
+        total = len(sequence)
+
+        # The listing context travels with the viewer so the back button and
+        # every step land on the same listing page the image came from.
+        context = {
+            "dir": index, "path": path,
+            "page": request.args.get("page", 1),
+            "per_page": request.args.get("per_page", 100),
+            "q": request.args.get("q", ""),
+            "sort": request.args.get("sort", 1),
+            "order": request.args.get("order", "asc"),
+        }
+        back_url = "/?" + urllib.parse.urlencode(context)
+
+        def viewer_url(target):
+            return ("/view_image?" + urllib.parse.urlencode(context)
+                    + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(target)))
+
+        prev_url = viewer_url(sequence[position - 1]) if position > 0 else ""
+        next_url = viewer_url(sequence[position + 1]) if position + 1 < total else ""
+        if prev_url:
+            prev_html = (f"<a href='{html.escape(prev_url, quote=True)}' "
+                         "aria-label='Previous image'>&larr;</a>")
+        else:
+            prev_html = "<span class='disabled' aria-disabled='true'>&larr;</span>"
+        if next_url:
+            next_html = (f"<a href='{html.escape(next_url, quote=True)}' "
+                         "aria-label='Next image'>&rarr;</a>")
+        else:
+            next_html = "<span class='disabled' aria-disabled='true'>&rarr;</span>"
+        back_html = (f"<a class='listing' href='{html.escape(back_url, quote=True)}'>"
+                     "Back to listing</a>")
+
+        display = _display_name(name)
+        encoded_name = urllib.parse.quote_from_bytes(os.fsencode(name))
+        if path:
+            raw_url = f"{directory.url}/{urllib.parse.quote(path)}/{encoded_name}"
+        else:
+            raw_url = f"{directory.url}/{encoded_name}"
+        script = (
+            "<script>const PREV_URL = " + json.dumps(prev_url)
+            + ", NEXT_URL = " + json.dumps(next_url) + ";"
+            "document.addEventListener('keydown', function (event) {"
+            " if (event.key === 'ArrowLeft' && PREV_URL) location.href = PREV_URL;"
+            " if (event.key === 'ArrowRight' && NEXT_URL) location.href = NEXT_URL;"
+            " });</script>"
+        )
+        return (
+            "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+            f"<title>{html.escape(display)}</title>"
+            f"<style>{_IMAGE_VIEW_CSS}</style></head><body>"
+            f"<div class='viewer-caption'>{html.escape(display)}"
+            f" <span class='position'>&middot; Image {position + 1} of {total}</span></div>"
+            f"<main class='viewer-main'><img src='{html.escape(raw_url, quote=True)}' "
+            f"alt='{html.escape(display, quote=True)}'></main>"
+            f"<nav class='viewer-bar'>{prev_html}{back_html}{next_html}</nav>"
+            + script
+            + "</body></html>"
+        )
+
     @app.route("/")
     def index():
         user_groups = session.get("groups", [])
@@ -238,7 +361,19 @@ def register(app, DIRECTORIES):
                     img_url = f"{base_url}/{urllib.parse.quote(path)}/{encoded}"
                 else:
                     img_url = f"{base_url}/{encoded}"
-                preview_html = f"<img class='preview-img' src='{img_url}' loading='lazy'>"
+                # Clicking the preview opens the full-size viewer; the
+                # listing's page/search/sort travel along so the viewer's
+                # back button returns to this exact listing page.
+                view_params = (
+                    f"dir={dir_index}&path={urllib.parse.quote(path)}&name={encoded}"
+                    f"&page={listing['page']}&per_page={listing['page_size']}"
+                    f"&q={urllib.parse.quote(listing['query'])}"
+                    f"&sort={listing['sort']}&order={listing['order']}"
+                )
+                preview_html = (
+                    f"<a href='/view_image?{view_params}' title='View full size'>"
+                    f"<img class='preview-img' src='{img_url}' loading='lazy'></a>"
+                )
 
             if is_dir:
                 new_path = f"{path}/{name}".strip("/")
