@@ -67,6 +67,7 @@ body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
        margin: 0; display: flex; flex-direction: column; height: 100vh; }
 .viewer-caption { padding: 10px 18px; font-size: 22px; overflow-wrap: break-word; }
 .viewer-caption .position { color: #bbbbbb; }
+.viewer-caption a { color: #9ecbff; }
 .viewer-main { flex: 1; min-height: 0; display: flex; align-items: center;
        justify-content: center; }
 .viewer-main img { max-width: 100%; max-height: 100%; object-fit: contain; }
@@ -270,7 +271,8 @@ def register(app, DIRECTORIES):
             f"<title>{html.escape(display)}</title>"
             f"<style>{_IMAGE_VIEW_CSS}</style></head><body>"
             f"<div class='viewer-caption'>{html.escape(display)}"
-            f" <span class='position'>&middot; Image {position + 1} of {total}</span></div>"
+            f" <span class='position'>&middot; Image {position + 1} of {total}</span>"
+            f" &middot; <a href='{html.escape(raw_url, quote=True)}'>Open raw file</a></div>"
             f"<main class='viewer-main'><img src='{html.escape(raw_url, quote=True)}' "
             f"alt='{html.escape(display, quote=True)}'></main>"
             f"<nav class='viewer-bar'>{prev_html}{back_html}{next_html}</nav>"
@@ -379,6 +381,12 @@ def register(app, DIRECTORIES):
                 new_path = f"{path}/{name}".strip("/")
                 encoded_path = urllib.parse.quote_from_bytes(os.fsencode(new_path))
                 open_link = f"/?dir={dir_index}&path={encoded_path}"
+                rel = ""
+            elif ext in IMAGE_EXT:
+                # The filename opens the same full-size viewer as the
+                # preview thumbnail, reusing its view_params; the raw file
+                # stays one click away from the viewer's caption.
+                open_link = f"/view_image?{view_params}"
                 rel = ""
             else:
                 if path:
