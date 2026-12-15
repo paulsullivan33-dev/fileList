@@ -1,14 +1,16 @@
 import os
 import sys
 import json
+import shutil
 import time
 import html
 import urllib.parse
 import folder_listing
 import markdown
+import operation_log
 import worker_health
 
-from flask import abort, request, session
+from flask import abort, redirect, request, session
 from flask_wtf.csrf import generate_csrf
 
 from styles import APP_TITLE, CSS_JS
@@ -60,8 +62,8 @@ blockquote { border-left: 4px solid #bbbbbb; margin-left: 0;
 
 # Stylesheet for the /view_image page: the picture as large as the viewport
 # allows, one line of caption at the top, and a single big control bar along
-# the bottom (previous / back to listing / next). Buttons stay large because
-# this page is worked by eye and by thumb, not by precision clicking.
+# the bottom (previous / back to listing / delete / next). Buttons stay large
+# because this page is worked by eye and by thumb, not by precision clicking.
 _IMAGE_VIEW_CSS = """
 body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
        margin: 0; display: flex; flex-direction: column; height: 100vh; }
@@ -79,6 +81,10 @@ body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
 .viewer-bar a { background: #2e6b34; color: white; text-decoration: none; }
 .viewer-bar a.listing { background: #33506e; font-size: 24px; }
 .viewer-bar .disabled { background: #2a2a2a; color: #777777; }
+.viewer-bar form { margin: 0; display: flex; }
+.viewer-bar button.delete { font-size: 24px; line-height: 1; padding: 14px 34px;
+       border-radius: 8px; border: none; cursor: pointer;
+       background: #b02a2a; color: white; font-family: inherit; }
 """
 
 
@@ -252,6 +258,24 @@ def register(app, DIRECTORIES):
         back_html = (f"<a class='listing' href='{html.escape(back_url, quote=True)}'>"
                      "Back to listing</a>")
 
+        # One click, no confirmation (Paul's call): the Delete button posts
+        # to /delete_image carrying this page's exact context, and that route
+        # lands the viewer on the neighbouring image. The name goes through
+        # _display_name so an undecodable filename degrades to a listing
+        # redirect there instead of breaking this page's encoding.
+        delete_fields = {**context, "name": _display_name(name)}
+        delete_inputs = "".join(
+            f"<input type='hidden' name='{key}' "
+            f"value='{html.escape(str(value), quote=True)}'>"
+            for key, value in delete_fields.items()
+        )
+        delete_html = (
+            "<form method='post' action='/delete_image'>"
+            f"<input type='hidden' name='csrf_token' value='{generate_csrf()}'>"
+            + delete_inputs
+            + "<button type='submit' class='delete'>Delete</button></form>"
+        )
+
         display = _display_name(name)
         encoded_name = urllib.parse.quote_from_bytes(os.fsencode(name))
         if path:
@@ -275,9 +299,94 @@ def register(app, DIRECTORIES):
             f" &middot; <a href='{html.escape(raw_url, quote=True)}'>Open raw file</a></div>"
             f"<main class='viewer-main'><img src='{html.escape(raw_url, quote=True)}' "
             f"alt='{html.escape(display, quote=True)}'></main>"
-            f"<nav class='viewer-bar'>{prev_html}{back_html}{next_html}</nav>"
+            f"<nav class='viewer-bar'>{prev_html}{back_html}{delete_html}{next_html}</nav>"
             + script
             + "</body></html>"
+        )
+
+    @app.route("/delete_image", methods=["POST"])
+    def delete_image():
+        """Delete the image the viewer is showing, then show its neighbour.
+
+        Posted by the viewer page's Delete button — one click, no
+        confirmation. Validation mirrors /view_image exactly (same directory
+        access, path, and image-extension checks) and the removal mirrors
+        the listing's /delete, operation-log entry included, so the viewer
+        can only ever delete what the user could already delete from the
+        listing. The landing spot is computed from ordered_files() before
+        the file goes, stepping through the same sequence the viewer was
+        showing: the next image if there is one, else the previous one,
+        else the exact listing page the viewer was opened from.
+        """
+        index = safe_dir_index(request.form.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.form.get("path", "")
+        name = request.form.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        directory = DIRECTORIES[index]
+        full_path = safe_join(directory.root, os.path.join(path, name) if path else name)
+        if full_path is None:
+            abort(400)
+
+        # The listing context travels back with the delete, so the landing
+        # page's own back button still returns to the identical listing.
+        context = {
+            "dir": index, "path": path,
+            "page": request.form.get("page", 1),
+            "per_page": request.form.get("per_page", 100),
+            "q": request.form.get("q", ""),
+            "sort": request.form.get("sort", 1),
+            "order": request.form.get("order", "asc"),
+        }
+        back_url = "/?" + urllib.parse.urlencode(context)
+
+        if not os.path.isfile(full_path):
+            # Deleted (or replaced by something else) since the viewer
+            # opened it: land on the listing instead of erroring.
+            return redirect(back_url)
+
+        folder = safe_join(directory.root, path)
+        if folder is None:
+            abort(400)
+        try:
+            sequence = [
+                candidate
+                for candidate in folder_listing.ordered_files(
+                    folder, context["q"], context["sort"], context["order"])
+                if os.path.splitext(candidate.lower())[1] in IMAGE_EXT
+            ]
+        except OSError:
+            sequence = []
+        if name not in sequence:
+            sequence = [name]
+        position = sequence.index(name)
+        successor = sequence[position + 1] if position + 1 < len(sequence) else None
+        predecessor = sequence[position - 1] if position > 0 else None
+
+        try:
+            if os.path.isdir(full_path):
+                shutil.rmtree(full_path)
+            else:
+                os.remove(full_path)
+        except FileNotFoundError:
+            return redirect(back_url)
+        except OSError as error:
+            operation_log.record(session.get("username"), "delete", "failed",
+                                 source=full_path, item=name, detail=str(error))
+            return warn_and_redirect(CSS_JS, f"Delete failed: {error}", index, path)
+        operation_log.record(session.get("username"), "delete", "complete",
+                             source=full_path, item=name)
+
+        target = successor if successor is not None else predecessor
+        if target is None:
+            return redirect(back_url)
+        return redirect(
+            "/view_image?" + urllib.parse.urlencode(context)
+            + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(target))
         )
 
     @app.route("/")
