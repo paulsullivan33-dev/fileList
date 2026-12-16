@@ -61,9 +61,10 @@ blockquote { border-left: 4px solid #bbbbbb; margin-left: 0;
 
 
 # Stylesheet for the /view_image page: the picture as large as the viewport
-# allows, one line of caption at the top, and a single big control bar along
-# the bottom (previous / back to listing / delete / next). Buttons stay large
-# because this page is worked by eye and by thumb, not by precision clicking.
+# allows, one line of caption at the top, and big control bars along the
+# bottom (previous / back to listing / delete / next, then a second row with
+# the move target picker and the Move button). Buttons stay large because
+# this page is worked by eye and by thumb, not by precision clicking.
 _IMAGE_VIEW_CSS = """
 body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
        margin: 0; display: flex; flex-direction: column; height: 100vh; }
@@ -85,6 +86,41 @@ body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
 .viewer-bar button.delete { font-size: 24px; line-height: 1; padding: 14px 34px;
        border-radius: 8px; border: none; cursor: pointer;
        background: #b02a2a; color: white; font-family: inherit; }
+.viewer-bar a.target { background: #33506e; font-size: 24px;
+       max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
+       white-space: nowrap; }
+.viewer-bar button.move { font-size: 24px; line-height: 1; padding: 14px 34px;
+       border-radius: 8px; border: none; cursor: pointer;
+       background: #0057b8; color: white; font-family: inherit; }
+.viewer-bar button.move:disabled { background: #2a2a2a; color: #777777;
+       cursor: default; }
+"""
+
+
+# Stylesheet for the /pick_move_target page: the folder walk behind the
+# viewer's Target button. Same dark, big-button language as the viewer —
+# one tap descends, one tap goes up, one big button claims the folder.
+_TARGET_PICK_CSS = """
+body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
+       margin: 0; }
+.pick-wrap { max-width: 920px; margin: 0 auto; padding: 22px 18px 44px; }
+.pick-title { font-size: 26px; overflow-wrap: break-word; }
+.pick-now { font-size: 22px; color: #bbbbbb; margin: 12px 0 4px;
+       overflow-wrap: break-word; }
+.pick-label { font-size: 19px; color: #888888; margin: 22px 0 4px; }
+.pick-row { display: flex; flex-wrap: wrap; gap: 14px; margin: 12px 0; }
+.pick-row a { font-size: 24px; line-height: 1; padding: 14px 26px;
+       border-radius: 8px; background: #33506e; color: white;
+       text-decoration: none; overflow-wrap: break-word; }
+.pick-row a.folder { background: #2e6b34; }
+.pick-row a.up { background: #555555; }
+.pick-empty { font-size: 22px; color: #bbbbbb; }
+.pick-use { margin: 26px 0 8px; }
+.pick-use button { font-size: 26px; line-height: 1; padding: 16px 38px;
+       border-radius: 8px; border: none; cursor: pointer;
+       background: #0057b8; color: white; font-family: inherit; }
+.pick-cancel { margin-top: 18px; }
+.pick-cancel a { font-size: 22px; color: #9ecbff; }
 """
 
 
@@ -123,6 +159,44 @@ def _external_sites_html():
 
 
 def register(app, DIRECTORIES):
+
+    def move_target():
+        """The viewer's remembered move destination for this user.
+
+        Stored in the session (per user, signed cookie), so it survives
+        from picture to picture and page to page. Returns a
+        (directory index, path) pair, or None when no target is set.
+        """
+        index = session.get("move_target_dir")
+        path = session.get("move_target_path")
+        if not isinstance(index, int) or not isinstance(path, str):
+            return None
+        if index < 0 or index >= len(DIRECTORIES):
+            return None
+        return index, path
+
+    def move_target_label(index, path):
+        """The destination directory's name: the folder's own name, or the
+        configured directory's name when the target is a directory root."""
+        if path:
+            return path.rsplit("/", 1)[-1]
+        return DIRECTORIES[index].name
+
+    def viewer_url_for(context, name):
+        return ("/view_image?" + urllib.parse.urlencode(context)
+                + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(name)))
+
+    def warn_and_return_to_viewer(message, context, name):
+        """Alert, then land back on the same picture — warn_and_redirect's
+        viewer counterpart, for move refusals that must not lose the
+        picture the user is looking at."""
+        safe_msg = json.dumps(message).replace("<", "\\u003c")
+        safe_target = json.dumps(viewer_url_for(context, name)).replace("<", "\\u003c")
+        return (
+            CSS_JS
+            + f"<script>alert({safe_msg});"
+            f"window.location={safe_target};</script>"
+        )
 
     @app.route("/folder_stats")
     def folder_stats():
@@ -276,6 +350,44 @@ def register(app, DIRECTORIES):
             + "<button type='submit' class='delete'>Delete</button></form>"
         )
 
+        # Second bar: the move target and the Move button (Paul's design:
+        # pick the target once, then move many pictures, one tap each).
+        # The Target button walks the folder space in /pick_move_target and
+        # shows the remembered destination's name once one is set; Move
+        # posts to /move_image and stays disabled until a target exists.
+        picker_url = (
+            "/pick_move_target?" + urllib.parse.urlencode(context)
+            + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(name))
+        )
+        target = move_target()
+        if target is not None:
+            target_title = DIRECTORIES[target[0]].name + (
+                " / " + target[1] if target[1] else ""
+            )
+            target_html = (
+                f"<a class='target' href='{html.escape(picker_url, quote=True)}' "
+                f"title='{html.escape(_display_name(target_title), quote=True)}'>"
+                f"Target: {html.escape(_display_name(move_target_label(*target)))}</a>"
+            )
+        else:
+            target_html = (
+                f"<a class='target' href='{html.escape(picker_url, quote=True)}'>"
+                "Select target folder</a>"
+            )
+        move_inputs = "".join(
+            f"<input type='hidden' name='{key}' "
+            f"value='{html.escape(str(value), quote=True)}'>"
+            for key, value in delete_fields.items()
+        )
+        move_disabled = "" if target is not None else " disabled"
+        move_html = (
+            "<form method='post' action='/move_image'>"
+            f"<input type='hidden' name='csrf_token' value='{generate_csrf()}'>"
+            + move_inputs
+            + f"<button type='submit' class='move'{move_disabled}>Move</button></form>"
+        )
+        move_bar = f"<nav class='viewer-bar'>{target_html}{move_html}</nav>"
+
         display = _display_name(name)
         encoded_name = urllib.parse.quote_from_bytes(os.fsencode(name))
         if path:
@@ -300,6 +412,7 @@ def register(app, DIRECTORIES):
             f"<main class='viewer-main'><img src='{html.escape(raw_url, quote=True)}' "
             f"alt='{html.escape(display, quote=True)}'></main>"
             f"<nav class='viewer-bar'>{prev_html}{back_html}{delete_html}{next_html}</nav>"
+            + move_bar
             + script
             + "</body></html>"
         )
@@ -388,6 +501,308 @@ def register(app, DIRECTORIES):
             "/view_image?" + urllib.parse.urlencode(context)
             + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(target))
         )
+
+    @app.route("/pick_move_target")
+    def pick_move_target():
+        """Walk the folder space to choose the viewer's move target.
+
+        Behind the viewer bar's Target button: descend into folders, go
+        back up, switch directory roots, then claim the folder on screen
+        with "Use this folder" (which posts to /set_move_target). Cancel
+        returns to the same picture with the target unchanged. The walk
+        only ever offers directories the current user can access, checked
+        the same way /view_image checks its own directory, and every step
+        re-validates the walk position, so a hand-built URL cannot escape
+        the configured roots. With no position given, the walk starts at
+        the remembered target when one is set (so re-picking starts from
+        the current choice), else at the folder holding the picture.
+        """
+        index = safe_dir_index(request.args.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.args.get("path", "")
+        name = request.args.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        context = {
+            "dir": index, "path": path,
+            "page": request.args.get("page", 1),
+            "per_page": request.args.get("per_page", 100),
+            "q": request.args.get("q", ""),
+            "sort": request.args.get("sort", 1),
+            "order": request.args.get("order", "asc"),
+        }
+        viewer_url = viewer_url_for(context, name)
+
+        if request.args.get("dest_dir") is None:
+            remembered = move_target()
+            if remembered is not None:
+                dest_index, dest_path = remembered
+            else:
+                dest_index, dest_path = index, path
+        else:
+            dest_index = safe_dir_index(request.args.get("dest_dir"), DIRECTORIES, default=-1)
+            if dest_index is None:
+                abort(400)
+            dest_path = request.args.get("dest_path", "")
+        if not user_can_access_directory(DIRECTORIES[dest_index], session.get("groups", [])):
+            abort(403)
+        if not is_safe_path(dest_path):
+            abort(400)
+        dest_root = DIRECTORIES[dest_index].root
+        dest_folder = safe_join(dest_root, dest_path)
+        if dest_folder is None or not os.path.isdir(dest_folder):
+            # The remembered or requested position is gone (deleted since
+            # it was picked, or never valid): restart the walk at that
+            # directory's root instead of erroring out of the picker.
+            dest_path = ""
+            dest_folder = safe_join(dest_root, "")
+            if dest_folder is None or not os.path.isdir(dest_folder):
+                abort(400)
+        try:
+            entries = sorted(
+                entry for entry in os.listdir(dest_folder)
+                if not entry.startswith(".")
+                and os.path.isdir(os.path.join(dest_folder, entry))
+                and safe_join(dest_root, f"{dest_path}/{entry}".strip("/")) is not None
+            )
+        except OSError as error:
+            return warn_and_redirect(CSS_JS, f"Cannot list: {error}", index, path)
+
+        def picker_url(next_index, next_path):
+            url = (
+                "/pick_move_target?" + urllib.parse.urlencode(context)
+                + "&name=" + urllib.parse.quote_from_bytes(os.fsencode(name))
+                + "&dest_dir=" + str(next_index)
+            )
+            if next_path:
+                url += "&dest_path=" + urllib.parse.quote_from_bytes(os.fsencode(next_path))
+            return url
+
+        roots_html = "".join(
+            f"<a href='{html.escape(picker_url(other, ''), quote=True)}'>"
+            f"{html.escape(DIRECTORIES[other].name)}</a>"
+            for other, directory in enumerate(DIRECTORIES)
+            if user_can_access_directory(directory, session.get("groups", []))
+        )
+        breadcrumb = (
+            f"<a href='{html.escape(picker_url(dest_index, ''), quote=True)}'>"
+            f"{html.escape(DIRECTORIES[dest_index].name)}</a>"
+        )
+        if dest_path:
+            cumulative = ""
+            for part in dest_path.split("/"):
+                cumulative = part if not cumulative else f"{cumulative}/{part}"
+                breadcrumb += (
+                    " / "
+                    f"<a href='{html.escape(picker_url(dest_index, cumulative), quote=True)}'>"
+                    f"{html.escape(_display_name(part))}</a>"
+                )
+        up_html = ""
+        if dest_path:
+            parent = dest_path.rsplit("/", 1)[0] if "/" in dest_path else ""
+            up_html = (
+                f"<a class='up' href='{html.escape(picker_url(dest_index, parent), quote=True)}'>"
+                "&uarr; Up</a>"
+            )
+        folders_html = "".join(
+            f"<a class='folder' href='{html.escape(picker_url(dest_index, f'{dest_path}/{entry}'.strip('/')), quote=True)}'>"
+            f"&#128193; {html.escape(_display_name(entry))}</a>"
+            for entry in entries
+        )
+        if not folders_html:
+            folders_html = "<span class='pick-empty'>No subfolders here.</span>"
+
+        select_fields = {
+            **context, "name": _display_name(name),
+            "dest_dir": dest_index, "dest_path": dest_path,
+        }
+        select_inputs = "".join(
+            f"<input type='hidden' name='{key}' "
+            f"value='{html.escape(str(value), quote=True)}'>"
+            for key, value in select_fields.items()
+        )
+        select_html = (
+            "<form method='post' action='/set_move_target'>"
+            f"<input type='hidden' name='csrf_token' value='{generate_csrf()}'>"
+            + select_inputs
+            + "<button type='submit'>Use this folder</button></form>"
+        )
+        now_in = DIRECTORIES[dest_index].name + (
+            " / " + _display_name(dest_path) if dest_path else ""
+        )
+        return (
+            "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+            f"<title>Move target for {html.escape(_display_name(name))}</title>"
+            f"<style>{_TARGET_PICK_CSS}</style></head><body>"
+            "<div class='pick-wrap'>"
+            f"<div class='pick-title'>Move target for "
+            f"{html.escape(_display_name(name))}</div>"
+            f"<div class='pick-now'>Now in: {html.escape(now_in)}</div>"
+            f"<div class='pick-row'>{breadcrumb}{up_html}</div>"
+            "<div class='pick-label'>Folders</div>"
+            f"<div class='pick-row'>{folders_html}</div>"
+            "<div class='pick-label'>Directories</div>"
+            f"<div class='pick-row'>{roots_html}</div>"
+            f"<div class='pick-use'>{select_html}</div>"
+            f"<div class='pick-cancel'><a href='{html.escape(viewer_url, quote=True)}'>"
+            "Cancel — back to the picture</a></div>"
+            "</div>"
+            "</body></html>"
+        )
+
+    @app.route("/set_move_target", methods=["POST"])
+    def set_move_target():
+        """Remember the folder the picker claimed, then return to the
+        picture. Validation mirrors /view_image for the picture's own
+        context and the listing pickers' checks for the destination."""
+        index = safe_dir_index(request.form.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.form.get("path", "")
+        name = request.form.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        context = {
+            "dir": index, "path": path,
+            "page": request.form.get("page", 1),
+            "per_page": request.form.get("per_page", 100),
+            "q": request.form.get("q", ""),
+            "sort": request.form.get("sort", 1),
+            "order": request.form.get("order", "asc"),
+        }
+        dest_index = safe_dir_index(request.form.get("dest_dir"), DIRECTORIES, default=-1)
+        if dest_index is None:
+            abort(400)
+        if not user_can_access_directory(DIRECTORIES[dest_index], session.get("groups", [])):
+            abort(403)
+        dest_path = request.form.get("dest_path", "")
+        if not is_safe_path(dest_path):
+            abort(400)
+        dest_folder = safe_join(DIRECTORIES[dest_index].root, dest_path)
+        if dest_folder is None:
+            abort(400)
+        if not os.path.isdir(dest_folder):
+            return warn_and_redirect(
+                CSS_JS, "That folder no longer exists; pick another target.",
+                index, path)
+        session["move_target_dir"] = dest_index
+        session["move_target_path"] = dest_path
+        return redirect(viewer_url_for(context, name))
+
+    @app.route("/move_image", methods=["POST"])
+    def move_image():
+        """Move the viewer's image to the remembered target folder.
+
+        Posted by the viewer bar's Move button — one tap per picture, no
+        confirmation, landing on the neighbouring image exactly like
+        /delete_image. The listing's own move (/move_do) runs through the
+        background job queue, whose one-active-job-per-destination guard
+        would refuse the second of two quick moves to the same target, so
+        the viewer performs the move in-request like /delete_image mirrors
+        /delete — but with /move_do's own validation and outcomes: the
+        same safe-path checks, a name collision at the destination refused
+        (never overwritten, never renamed) with the same "move"/"failed"
+        operation-log entry it writes, and a "move"/"complete" entry on
+        success. The remembered target is re-validated at move time; a
+        target that has vanished or become inaccessible refuses with a
+        warning and leaves both the picture and the remembered target
+        untouched, so a temporarily missing folder costs one warning,
+        not the selection.
+        """
+        index = safe_dir_index(request.form.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.form.get("path", "")
+        name = request.form.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        directory = DIRECTORIES[index]
+        full_path = safe_join(directory.root, os.path.join(path, name) if path else name)
+        if full_path is None:
+            abort(400)
+
+        context = {
+            "dir": index, "path": path,
+            "page": request.form.get("page", 1),
+            "per_page": request.form.get("per_page", 100),
+            "q": request.form.get("q", ""),
+            "sort": request.form.get("sort", 1),
+            "order": request.form.get("order", "asc"),
+        }
+        back_url = "/?" + urllib.parse.urlencode(context)
+
+        if not os.path.isfile(full_path):
+            # Moved or deleted since the viewer opened it: land on the
+            # listing instead of erroring.
+            return redirect(back_url)
+
+        target = move_target()
+        if target is None:
+            return warn_and_return_to_viewer(
+                "No target folder selected yet — tap “Select target folder” first.",
+                context, name)
+        dest_index, dest_path = target
+        if not user_can_access_directory(DIRECTORIES[dest_index], session.get("groups", [])):
+            return warn_and_return_to_viewer(
+                "The target folder is no longer available to you — pick another target.",
+                context, name)
+        dest_root = DIRECTORIES[dest_index].root
+        dest_folder = safe_join(dest_root, dest_path)
+        if dest_folder is None or not os.path.isdir(dest_folder):
+            return warn_and_return_to_viewer(
+                "The target folder no longer exists — pick another target.",
+                context, name)
+        dest_full = safe_join(dest_root, dest_path, name)
+        if dest_full is None:
+            abort(400)
+
+        folder = safe_join(directory.root, path)
+        if folder is None:
+            abort(400)
+        try:
+            sequence = [
+                candidate
+                for candidate in folder_listing.ordered_files(
+                    folder, context["q"], context["sort"], context["order"])
+                if os.path.splitext(candidate.lower())[1] in IMAGE_EXT
+            ]
+        except OSError:
+            sequence = []
+        if name not in sequence:
+            sequence = [name]
+        position = sequence.index(name)
+        successor = sequence[position + 1] if position + 1 < len(sequence) else None
+        predecessor = sequence[position - 1] if position > 0 else None
+
+        if os.path.lexists(dest_full):
+            operation_log.record(session.get("username"), "move", "failed",
+                                 source=full_path, destination=dest_full,
+                                 item=name, detail="Destination already exists")
+            return warn_and_return_to_viewer(
+                f"{_display_name(name)} already exists in the target folder — it was not moved.",
+                context, name)
+        try:
+            shutil.move(full_path, dest_full)
+        except OSError as error:
+            operation_log.record(session.get("username"), "move", "failed",
+                                 source=full_path, destination=dest_full,
+                                 item=name, detail=str(error))
+            return warn_and_return_to_viewer(
+                f"Move failed: {error}", context, name)
+        operation_log.record(session.get("username"), "move", "complete",
+                             source=full_path, destination=dest_full, item=name)
+
+        target_name = successor if successor is not None else predecessor
+        if target_name is None:
+            return redirect(back_url)
+        return redirect(viewer_url_for(context, target_name))
 
     @app.route("/")
     def index():

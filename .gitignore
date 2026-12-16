@@ -58,6 +58,7 @@
 !/tests/test_session_revocation.py
 !/tests/test_review_followups.py
 !/tests/test_viewer_delete.py
+!/tests/test_viewer_move.py
 !/tools/
 /tools/*
 !/tools/install.py
