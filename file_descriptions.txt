@@ -1,0 +1,42 @@
+
+### File Descriptions
+
+| File | Responsibility |
+|---|---|
+| `app.py` | Flask app init, route definitions, config (allowed roots, debug mode) |
+| `browser.py` | Reads directory contents, builds file/folder listings with size and type metadata |
+| `actions.py` | Handles all mutating operations: rename, move, delete, upload, zip, unzip |
+| `utils.py` | Path sanitization, traversal protection, human-readable size formatting |
+| `styles.py` | Centralized UI constants — colors, fonts, theme tokens for light/dark mode |
+
+---
+
+## Installation
+
+### Prerequisites
+
+- Python 3.9+
+- pip
+
+### Steps
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/your-username/flask-file-manager.git
+cd flask-file-manager
+
+# 2. Create and activate a virtual environment
+python -m venv venv
+source venv/bin/activate        # macOS/Linux
+venv\Scripts\activate           # Windows
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Configure allowed root directories
+#    Edit the ROOT_DIRS list in app.py:
+#    ROOT_DIRS = ["/path/to/dir1", "/path/to/dir2"]
+
+# 5. Run the development server
+python app.py
+

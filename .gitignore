@@ -5,6 +5,7 @@
 !/.gitattributes
 !/.dockerignore
 !/Dockerfile
+!/.github/
 !/pyproject.toml
 !/README.md
 !/INSTALL.md
@@ -30,10 +31,19 @@
 !/styles.py
 !/uploads.py
 !/utils.py
+!/category_mappings.py
+!/download_moves.py
+!/move_downloads.py
+!/selector.py
+!/text_edit.py
 !/directories.example.json
 !/users.example.json
 !/remote_destinations.example.json
 !/external_sites.example.json
+!/external_sites.json.example
+!/move_downloads.example.json
+!/file_descriptions.txt
+!/logrotate.conf
 !/tests/
 /tests/*
 !/tests/test_remote_copy.py
@@ -59,11 +69,18 @@
 !/tests/test_review_followups.py
 !/tests/test_viewer_delete.py
 !/tests/test_viewer_move.py
+!/tests/test_category_mappings.py
+!/tests/test_download_moves.py
+!/tests/test_move_downloads.py
+!/tests/test_superfetch_contract.py
+!/tests/test_edit_text.py
+!/tests/test_new_target_folder.py
 !/tools/
 /tools/*
 !/tools/install.py
 !/tools/build_release.py
 !/tools/check_config.py
+!/tools/check_superfetch.py
 !/tools/config_backup.py
 
 # Never include generated Python files, even within allowed directories.

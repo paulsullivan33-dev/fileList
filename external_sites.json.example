@@ -1,0 +1,14 @@
+[
+  {
+    "description": "site1",
+    "link": "https://example.com/site1"
+  },
+  {
+    "description": "site2",
+    "link": "https://example.com/site2"
+  },
+  {
+    "description": "site3",
+    "link": "https://example.com/site3"
+  }
+]
