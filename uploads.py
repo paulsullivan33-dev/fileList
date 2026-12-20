@@ -1,8 +1,10 @@
 import os
+import re
 import tempfile
 
 from flask import request, jsonify, session
 import operation_log
+import text_edit
 from werkzeug.utils import secure_filename
 from job_worker import _rename_without_replace
 
@@ -273,6 +275,83 @@ def register(app, DIRECTORIES):
                              destination=destination, item=result["name"])
         return jsonify({"success": True,
                         "name": result["name"], "size": result["size"]})
+
+    def _edit_target(args):
+        """Validate dir/path/name for the text editor routes.
+
+        Returns (full_path, error_response); exactly one is not None.
+        The jail checks mirror create_text's, and the file itself is
+        resolved through safe_join the way the view routes resolve it,
+        so an escaping symlink is refused and an in-jail one is followed
+        to the file it points at.
+        """
+        dir_index = safe_dir_index(args.get("dir"), DIRECTORIES)
+        if dir_index is None:
+            return None, jsonify({"success": False, "error": "Invalid directory."})
+        path = args.get("path", "") or ""
+        if not is_safe_path(path):
+            return None, jsonify({"success": False, "error": "Invalid path."})
+        name = args.get("name", "") or ""
+        if not is_safe_segment(name) or name in RESERVED_NAMES:
+            return None, jsonify({"success": False, "error": "Invalid filename."})
+        root_dir, _ = DIRECTORIES[dir_index]
+        full = safe_join(root_dir, os.path.join(path, name) if path else name)
+        if full is None or not os.path.isfile(full):
+            return None, jsonify({"success": False, "error": "File not found."})
+        return full, None
+
+    @app.route("/load_text", methods=["GET"], endpoint="load_text_file")
+    def load_text_file():
+        full, error = _edit_target(request.args)
+        if error is not None:
+            return error
+        try:
+            text, digest = text_edit.read_text_file(full)
+        except (text_edit.TooLargeError, text_edit.NotTextError) as e:
+            return jsonify({"success": False, "error": str(e)})
+        except OSError as e:
+            return jsonify({"success": False, "error": str(e)})
+        return jsonify({"success": True, "name": os.path.basename(full),
+                        "content": text, "fingerprint": digest,
+                        "size": len(text.encode("utf-8"))})
+
+    @app.route("/save_text", methods=["POST"], endpoint="save_text_file")
+    def save_text_file():
+        full, error = _edit_target(request.form)
+        if error is not None:
+            return error
+        name = request.form.get("name", "") or ""
+        expected = request.form.get("fingerprint", "") or ""
+        if not re.fullmatch(r"[0-9a-f]{64}", expected):
+            return jsonify({"success": False, "error": "Invalid fingerprint."})
+        data = (request.form.get("content", "") or "").encode("utf-8")
+        if len(data) > text_edit.MAX_TEXT_SIZE:
+            return jsonify({"success": False,
+                            "error": f"Text too large (max {text_edit.MAX_TEXT_SIZE} bytes)."})
+        try:
+            ensure_free_space(os.path.dirname(full), len(data))
+            result = text_edit.save_text_file(full, expected, data)
+        except text_edit.ChangedElsewhere:
+            operation_log.record(session.get("username"), "edit_text", "failed",
+                                 destination=full, item=name,
+                                 detail="File changed since it was opened")
+            return jsonify({
+                "success": False, "changed_elsewhere": True,
+                "error": "This file changed somewhere else after you opened "
+                         "it, so your edits were not saved. Your text is "
+                         "still in the editor.",
+            })
+        except text_edit.TooLargeError as e:
+            return jsonify({"success": False, "error": str(e)})
+        except OSError as e:
+            operation_log.record(session.get("username"), "edit_text", "failed",
+                                 destination=full, item=name, detail=str(e))
+            return jsonify({"success": False, "error": str(e)})
+        summary = f"Saved {name}: {result['added']} added, {result['removed']} removed."
+        operation_log.record(session.get("username"), "edit_text", "complete",
+                             destination=full, item=name, detail=summary)
+        return jsonify({"success": True, "name": name, "size": result["size"],
+                        "fingerprint": result["fingerprint"], "summary": summary})
 
 
 # -----------------------------------------------------------------

@@ -8,6 +8,7 @@ import urllib.parse
 import folder_listing
 import markdown
 import operation_log
+import text_edit
 import worker_health
 
 from flask import abort, redirect, request, session
@@ -121,6 +122,72 @@ body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
        background: #0057b8; color: white; font-family: inherit; }
 .pick-cancel { margin-top: 18px; }
 .pick-cancel a { font-size: 22px; color: #9ecbff; }
+"""
+
+
+# Stylesheet for the /edit_text page: a big-text editing surface — the
+# textarea is the page, set large and monospaced because the files this
+# edits are read and changed by eye, like the other viewer pages.
+_EDIT_CSS = """
+body { font-family: system-ui, sans-serif; font-size: 20px; color: #1a1a1a;
+       background: #fdfdfa; margin: 0; padding: 18px 24px 30px; }
+.edit-nav { font-size: 20px; margin-bottom: 8px; }
+.edit-nav a { color: #0645ad; }
+.edit-title { font-size: 30px; margin: 6px 0 14px; overflow-wrap: break-word; }
+#editContent { width: 100%; box-sizing: border-box; min-height: 55vh;
+       font-family: ui-monospace, Menlo, Consolas, monospace;
+       font-size: 20px; line-height: 1.5; padding: 14px 16px; }
+.edit-warning { background: #fdecea; border: 2px solid #b3261e; color: #7a1a14;
+       padding: 12px 16px; margin-bottom: 12px; font-size: 20px; }
+.edit-bar { display: flex; align-items: center; gap: 24px; margin-top: 16px; }
+.edit-bar .save { font-size: 24px; line-height: 1; padding: 14px 38px;
+       border-radius: 8px; border: none; cursor: pointer;
+       background: #2e6b34; color: white; font-family: inherit; }
+.edit-bar .cancel { font-size: 22px; line-height: 1; padding: 14px 30px;
+       border-radius: 8px; background: #33506e; color: white;
+       text-decoration: none; }
+.edit-status { font-size: 20px; }
+"""
+
+
+# Save wiring for the /edit_text page. A refused save never touches the
+# textarea: a changed-elsewhere refusal raises the warning banner and
+# the user's edits stay exactly where they typed them, ready to copy
+# or to retry after reopening the file.
+_EDIT_JS = """
+const csrfToken = document.getElementById('csrfToken').value;
+function csrfFetch(url, options = {}) {
+    const headers = new Headers(options.headers || {});
+    headers.set('X-CSRFToken', csrfToken);
+    return fetch(url, {...options, headers});
+}
+function saveEdit() {
+    const status = document.getElementById('editStatus');
+    const warning = document.getElementById('editWarning');
+    const fd = new FormData();
+    fd.append('dir', editContext.dir);
+    fd.append('path', editContext.path);
+    fd.append('name', editContext.name);
+    fd.append('content', document.getElementById('editContent').value);
+    fd.append('fingerprint', document.getElementById('editFingerprint').value);
+    status.textContent = 'Saving...';
+    csrfFetch('/save_text', {method: 'POST', body: fd})
+        .then(r => r.json())
+        .then(d => {
+            if (d.success) {
+                document.getElementById('editFingerprint').value = d.fingerprint;
+                warning.style.display = 'none';
+                status.textContent = d.summary;
+            } else if (d.changed_elsewhere) {
+                warning.textContent = d.error;
+                warning.style.display = 'block';
+                status.textContent = '';
+            } else {
+                status.textContent = 'Failed: ' + d.error;
+            }
+        })
+        .catch(e => { status.textContent = 'Failed: ' + e; });
+}
 """
 
 
@@ -246,6 +313,16 @@ def register(app, DIRECTORIES):
             raw_url = f"{directory.url}/{urllib.parse.quote(path)}/{encoded_name}"
         else:
             raw_url = f"{directory.url}/{encoded_name}"
+        edit_link = ""
+        try:
+            if text_edit.qualifies(name, os.path.getsize(full_path)):
+                edit_params = urllib.parse.urlencode(
+                    {"dir": index, "path": path, "name": name})
+                edit_link = (
+                    f" &nbsp;|&nbsp; <a href='/edit_text?{edit_params}'>Edit</a>"
+                )
+        except OSError:
+            edit_link = ""
         return (
             "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
             f"<title>{html.escape(display)}</title>"
@@ -253,9 +330,65 @@ def register(app, DIRECTORIES):
             f"<nav class='md-nav'><a href='{html.escape(back_url, quote=True)}'>"
             "&larr; Back to listing</a>"
             f" &nbsp;|&nbsp; <a href='{html.escape(raw_url, quote=True)}'>"
-            "Download original</a></nav>"
+            "Download original</a>"
+            f"{edit_link}</nav>"
             f"<h1 class='md-title'>{html.escape(display)}</h1>"
             f"<main>{body_html}</main>"
+            "</body></html>"
+        )
+
+    @app.route("/edit_text")
+    def edit_text():
+        """Edit one text file in the browser, SuperFetch-style.
+
+        Validation mirrors /view_html. The page opens with the file's
+        content and its sha256 fingerprint; Save posts to /save_text,
+        which refuses when the fingerprint no longer matches, so a file
+        changed elsewhere is never overwritten by a stale editor. The
+        page's own script never rewrites the textarea on a refusal, so
+        the user's edits survive a conflict.
+        """
+        index = safe_dir_index(request.args.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.args.get("path", "")
+        name = request.args.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        directory = DIRECTORIES[index]
+        full_path = safe_join(directory.root, os.path.join(path, name) if path else name)
+        if full_path is None or not os.path.isfile(full_path):
+            abort(404)
+        try:
+            text, digest = text_edit.read_text_file(full_path)
+        except (text_edit.TooLargeError, text_edit.NotTextError) as error:
+            return warn_and_redirect(CSS_JS, f"Cannot edit {name}: {error}", index, path)
+        except OSError:
+            abort(404)
+        display = _display_name(name)
+        back_url = "/?" + urllib.parse.urlencode({"dir": index, "path": path})
+        context = json.dumps(
+            {"dir": index, "path": path, "name": name}).replace("<", "\\u003c")
+        return (
+            "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
+            f"<title>Edit {html.escape(display)}</title>"
+            f"<style>{_EDIT_CSS}</style></head><body>"
+            f"<nav class='edit-nav'><a href='{html.escape(back_url, quote=True)}'>"
+            "&larr; Back to listing</a></nav>"
+            f"<h1 class='edit-title'>{html.escape(display)}</h1>"
+            f"<input type='hidden' id='csrfToken' value='{generate_csrf()}'>"
+            f"<input type='hidden' id='editFingerprint' value='{digest}'>"
+            "<div id='editWarning' class='edit-warning' style='display:none' "
+            "role='alert'></div>"
+            f"<textarea id='editContent' rows='24' spellcheck='false' "
+            f"aria-label='File content'>{html.escape(text)}</textarea>"
+            "<div class='edit-bar'>"
+            "<button type='button' class='save' onclick='saveEdit()'>Save</button>"
+            f"<a class='cancel' href='{html.escape(back_url, quote=True)}'>Cancel</a>"
+            "<span id='editStatus' class='edit-status' aria-live='polite'></span>"
+            "</div>"
+            f"<script>const editContext = {context};</script>"
+            f"<script>{_EDIT_JS}</script>"
             "</body></html>"
         )
 
@@ -965,6 +1098,13 @@ def register(app, DIRECTORIES):
                     f" / <a href='/view_html?{view_params}'>View as HTML</a>"
                 )
 
+            edit_link = ""
+            if not is_dir and text_edit.qualifies(name, size_raw):
+                edit_params = (
+                    f"dir={dir_index}&path={urllib.parse.quote(path)}&name={encoded}"
+                )
+                edit_link = f" / <a href='/edit_text?{edit_params}'>Edit</a>"
+
             actions_html = (
                 f"<a href='{move_link}'>Move</a> / "
                 f"<a href='{copy_link}'>Copy</a> / "
@@ -973,6 +1113,7 @@ def register(app, DIRECTORIES):
                 f"data-name='{html.escape(display_name, quote=True)}' "
                 f"data-encoded='{encoded}' "
                 f"onclick='startRename(this); return false'>Rename</a>"
+                f"{edit_link}"
                 f"{extract_link}"
                 f"{convert_link}"
                 f"{view_html_link}"
