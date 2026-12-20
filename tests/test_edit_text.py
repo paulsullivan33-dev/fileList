@@ -94,6 +94,29 @@ class EditHelperTests(unittest.TestCase):
         # content save 4 had written.
         self.assertEqual(backups[0].read_bytes(), b"version 4\n")
 
+    def test_save_normalizes_crlf_line_endings(self):
+        # Browsers submit textarea content with CRLF breaks; the saved
+        # file must carry LF only, like everything else on the fleet.
+        _, digest = text_edit.read_text_file(str(self.target))
+        result = text_edit.save_text_file(
+            str(self.target), digest,
+            b"This is a test\r\nThis is another test")
+        self.assertEqual(self.target.read_bytes(),
+                         b"This is a test\nThis is another test")
+        self.assertNotIn(b"\r", self.target.read_bytes())
+        self.assertEqual(result["fingerprint"], hashlib.sha256(
+            b"This is a test\nThis is another test").hexdigest())
+        # The load round-trip shows the two lines as two lines.
+        text, _ = text_edit.read_text_file(str(self.target))
+        self.assertEqual(text.splitlines(),
+                         ["This is a test", "This is another test"])
+
+    def test_save_normalizes_stray_cr_line_endings(self):
+        _, digest = text_edit.read_text_file(str(self.target))
+        text_edit.save_text_file(
+            str(self.target), digest, b"alpha\rbeta\r\ngamma\n")
+        self.assertEqual(self.target.read_bytes(), b"alpha\nbeta\ngamma\n")
+
     def test_save_rejects_oversize_content(self):
         _, digest = text_edit.read_text_file(str(self.target))
         with patch.object(text_edit, "MAX_TEXT_SIZE", 4):
@@ -157,6 +180,15 @@ class EditRouteTests(unittest.TestCase):
         # The returned fingerprint authorizes the next save.
         follow_up = self.save("one\nthree\nfour\n", response["fingerprint"])
         self.assertTrue(follow_up["success"])
+
+    def test_save_normalizes_crlf_through_route(self):
+        loaded = self.load()
+        response = self.save("one\r\ntwo\r\n", loaded["fingerprint"])
+        self.assertTrue(response["success"])
+        self.assertEqual((self.files / "notes.txt").read_bytes(), b"one\ntwo\n")
+        reloaded = self.load()
+        self.assertEqual(reloaded["content"], "one\ntwo\n")
+        self.assertEqual(reloaded["content"].splitlines(), ["one", "two"])
 
     def test_save_refuses_after_external_change(self):
         loaded = self.load()

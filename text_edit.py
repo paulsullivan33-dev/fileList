@@ -57,6 +57,19 @@ def fingerprint(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def normalize_line_endings(data):
+    """Fold CRLF and stray CR line endings in submitted content to LF.
+
+    Browsers submit textarea content with CRLF line breaks, and storing
+    those bytes verbatim leaves editor-saved files with CRLF endings
+    while everything else on the fleet writes LF — and some viewers
+    render the CRLF files with their line breaks collapsed. Like the
+    SuperFetch editor, saves therefore normalize to LF. Safe on UTF-8
+    bytes: a CR byte never appears inside a multibyte sequence.
+    """
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def qualifies(name, size):
     """Display heuristic for the Edit action: a plausible text file."""
     if size < 0 or size > MAX_TEXT_SIZE:
@@ -135,13 +148,17 @@ def _line_counts(old_text, new_text):
 def save_text_file(path, expected_fingerprint, data):
     """Replace path with data if the file still matches the fingerprint.
 
-    Returns a summary dict with added/removed line counts, the new
+    The submitted data's line endings are normalized to LF first (see
+    normalize_line_endings), before the size check and everything else;
+    the fingerprint comparison is against the file's current on-disk
+    bytes and is unaffected. Returns a summary dict with added/removed line counts, the new
     fingerprint, and the backup's path. Raises ChangedElsewhere when
     the file on disk no longer matches (nothing is written and no
     backup is made), TooLargeError for oversize content, and OSError
     for filesystem failures — a backup failure is one, and stops the
     save before anything is replaced.
     """
+    data = normalize_line_endings(data)
     if len(data) > MAX_TEXT_SIZE:
         raise TooLargeError(f"Text too large (max {MAX_TEXT_SIZE} bytes).")
     with _SAVE_LOCK:

@@ -324,7 +324,8 @@ def register(app, DIRECTORIES):
         expected = request.form.get("fingerprint", "") or ""
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
             return jsonify({"success": False, "error": "Invalid fingerprint."})
-        data = (request.form.get("content", "") or "").encode("utf-8")
+        data = text_edit.normalize_line_endings(
+            (request.form.get("content", "") or "").encode("utf-8"))
         if len(data) > text_edit.MAX_TEXT_SIZE:
             return jsonify({"success": False,
                             "error": f"Text too large (max {text_edit.MAX_TEXT_SIZE} bytes)."})
