@@ -14,6 +14,7 @@ from styles import CSS_JS
 import job_store
 import remote_copy
 import config_loader
+import category_mappings
 import archive_ops
 import transfer_preview
 import worker_health
@@ -821,6 +822,12 @@ def register(app, DIRECTORIES):
     def config_status():
         return {"success": True, **visible_configuration()}
 
+    @app.route("/category_mappings", endpoint="category_mappings")
+    def category_mappings_report():
+        # On demand only: the configuration page renders the button
+        # without running the check (see category_mappings.web_controls).
+        return {"success": True, **category_mappings.public_report(category_mappings.check())}
+
     @app.route("/configuration", endpoint="configuration")
     def configuration():
         visible = visible_configuration()
@@ -834,6 +841,7 @@ def register(app, DIRECTORIES):
         return (CSS_JS + "<div class='title-row'><h1 class='app-title'>Configuration</h1></div>"
                 "<p class='breadcrumbs'><a href='/'>← Back to files</a></p><h2>Directories</h2><ul>" + directories + "</ul>"
                 + "<h2>Remote destinations</h2>" + remote_error + "<ul>" + remote_rows + "</ul>"
+                + category_mappings.web_controls()
                 + f"<form id='reload-configuration'><input type='hidden' name='csrf_token' value='{generate_csrf()}'><button>Reload configuration</button></form>"
                   "<script>document.getElementById('reload-configuration').onsubmit=async e=>{e.preventDefault();const r=await fetch('/config_reload',{method:'POST',body:new FormData(e.target)});const d=await r.json();if(d.success)location.reload();else alert(d.error||'Reload failed');};</script>")
 

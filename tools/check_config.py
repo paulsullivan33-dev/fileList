@@ -197,6 +197,8 @@ def main(argv=None):
     parser.add_argument("--ssh", action="store_true", help="Verify passwordless SSH, remote write access, and rsync")
     parser.add_argument("--strict", action="store_true",
                         help="With --ssh, fail when a remote destination is unreachable (default: warn)")
+    parser.add_argument("--categories", action="store_true",
+                        help="Also check observed superFetch category labels against download destinations")
     args = parser.parse_args(argv)
     messages, errors, warnings = validate_startup(verify_ssh=args.ssh, strict=args.strict)
     for message in messages:
@@ -212,6 +214,16 @@ def main(argv=None):
         print(f"Configuration check passed with {len(warnings)} warning(s).")
     else:
         print("Configuration check passed.")
+    if args.categories:
+        # Imported here, not at module top: the worker imports this
+        # module at startup (require_startup), and the optional
+        # category check must not become a startup dependency.
+        import category_mappings
+        report = category_mappings.check()
+        category_mappings.print_report(report)
+        if report["missing"]:
+            print(f"Category mapping check failed: {len(report['missing'])} categor(ies) without a destination.")
+            return 1
     return 0
 
 

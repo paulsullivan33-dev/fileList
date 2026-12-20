@@ -96,7 +96,7 @@ class DownloadMoveSafetyTests(unittest.TestCase):
 
     def test_interrupted_partial_is_removed_before_retry(self):
         self.original_rename = job_worker._rename_without_replace
-        def interrupt(source, destination, progress):
+        def interrupt(source, destination, progress, space=None):
             Path(destination).write_bytes(b"partial bytes")
             raise KeyboardInterrupt()
         with patch.object(job_worker, "_rename_without_replace", side_effect=self.cross_drive), \
@@ -113,7 +113,7 @@ class DownloadMoveSafetyTests(unittest.TestCase):
     def test_source_removal_failure_preserves_both_and_requires_review_on_retry(self):
         self.original_rename = job_worker._rename_without_replace
         with patch.object(job_worker, "_rename_without_replace", side_effect=self.cross_drive), \
-                patch.object(job_worker, "_remove", side_effect=OSError("Source busy")):
+                patch.object(job_worker, "remove", side_effect=OSError("Source busy")):
             self.assertEqual(self.run_move()[0], (0, 1))
         self.assertTrue(self.item.exists())
         self.assertEqual((self.target / self.item.name).read_bytes(), b"download contents")

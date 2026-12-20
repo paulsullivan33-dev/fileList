@@ -63,7 +63,7 @@ def _cleanup_partial(record):
             or not temporary.name.startswith("." + destination.name + ".")
             or not temporary.name.endswith(".partial")):
         raise ValueError("Recovery record does not identify a recognized staging path; inspect it manually.")
-    job_worker._remove(str(temporary))
+    job_worker.remove(str(temporary))
 
 
 def recover(root):
@@ -112,13 +112,13 @@ def move(source, destination, state_root):
             if error.errno != errno.EXDEV:
                 raise
             job_store.update(path, phase="copying")
-            progress = job_worker.Progress(record, path, job_worker._measure(str(source)))
+            progress = job_worker.Progress(record, path, job_worker.measure(str(source)))
             job_worker._copy_staged(str(source), str(destination), progress)
             # Persist publication before attempting source removal. A crash in
             # this window must not trigger an unverified delete on restart.
             job_store.update(path, phase="published")
             try:
-                job_worker._remove(str(source))
+                job_worker.remove(str(source))
             except OSError as error:
                 raise OSError(f"Destination completed but source removal failed; both copies remain: {error}") from error
         job_store.update(path, state="complete", phase="complete", finished_at=job_store.utc_now(), temporary_path=None)

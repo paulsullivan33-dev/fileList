@@ -107,7 +107,7 @@ class CategoryMappingTests(unittest.TestCase):
 
     def test_configuration_checker_can_include_mapping_checks(self):
         from tools import check_config
-        with patch.object(check_config, "validate_startup", return_value=([], [])), \
+        with patch.object(check_config, "validate_startup", return_value=([], [], [])), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             result = check_config.main(["--categories"])
         self.assertEqual(result, 1)
