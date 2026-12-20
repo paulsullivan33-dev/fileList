@@ -17,6 +17,7 @@ from flask_wtf.csrf import generate_csrf
 from styles import APP_TITLE, CSS_JS
 from utils import (
     is_safe_path,
+    is_safe_segment,
     safe_join,
     safe_dir_index,
     format_size,
@@ -95,6 +96,9 @@ body { font-family: system-ui, sans-serif; background: #111111; color: #f5f5f5;
        background: #0057b8; color: white; font-family: inherit; }
 .viewer-bar button.move:disabled { background: #2a2a2a; color: #777777;
        cursor: default; }
+.viewer-bar button.newfolder { font-size: 24px; line-height: 1; padding: 14px 34px;
+       border-radius: 8px; border: none; cursor: pointer;
+       background: #33506e; color: white; font-family: inherit; }
 """
 
 
@@ -519,7 +523,22 @@ def register(app, DIRECTORIES):
             + move_inputs
             + f"<button type='submit' class='move'{move_disabled}>Move</button></form>"
         )
-        move_bar = f"<nav class='viewer-bar'>{target_html}{move_html}</nav>"
+        # New Folder sits beside Move while a target is set (Paul's
+        # design): create a sibling of the target folder without leaving
+        # the picture. The submit handler below prompts for the name —
+        # the same prompt-then-post shape as the listing's newFolder(),
+        # which posts to /mkdir — and /new_target_folder does the rest.
+        new_folder_html = ""
+        if target is not None:
+            new_folder_html = (
+                "<form method='post' action='/new_target_folder' "
+                "onsubmit='return newTargetFolder(this)'>"
+                f"<input type='hidden' name='csrf_token' value='{generate_csrf()}'>"
+                + move_inputs
+                + "<input type='hidden' name='folder_name' value=''>"
+                + "<button type='submit' class='newfolder'>New Folder</button></form>"
+            )
+        move_bar = f"<nav class='viewer-bar'>{target_html}{new_folder_html}{move_html}</nav>"
 
         display = _display_name(name)
         encoded_name = urllib.parse.quote_from_bytes(os.fsencode(name))
@@ -533,7 +552,13 @@ def register(app, DIRECTORIES):
             "document.addEventListener('keydown', function (event) {"
             " if (event.key === 'ArrowLeft' && PREV_URL) location.href = PREV_URL;"
             " if (event.key === 'ArrowRight' && NEXT_URL) location.href = NEXT_URL;"
-            " });</script>"
+            " });"
+            "function newTargetFolder(form) {"
+            " var folder = prompt('Folder name:');"
+            " if (!folder) return false;"
+            " form.elements['folder_name'].value = folder;"
+            " return true;"
+            "}</script>"
         )
         return (
             "<!DOCTYPE html>\n<html lang='en'><head><meta charset='utf-8'>"
@@ -936,6 +961,93 @@ def register(app, DIRECTORIES):
         if target_name is None:
             return redirect(back_url)
         return redirect(viewer_url_for(context, target_name))
+
+    @app.route("/new_target_folder", methods=["POST"])
+    def new_target_folder():
+        """Create a folder beside the viewer's move target and select it.
+
+        Posted by the viewer bar's New Folder button (Paul's design): the
+        new folder is created as a SIBLING of the remembered target —
+        inside the same parent folder — never inside the target itself,
+        and on success it becomes the remembered target, so the next Move
+        taps land in it without leaving the picture. Validation mirrors
+        /move_image for the picture and the destination, and the creation
+        mirrors the listing's /mkdir (the same is_safe_segment name rule,
+        the same "mkdir" operation-log entries). Every refusal warns and
+        returns to the same picture with the remembered target untouched,
+        like /move_image's refusals. The viewer's target is always one of
+        the local configured directories — the picker only walks those —
+        so creation is a plain local mkdir; remote destinations belong to
+        the listing's transfer machinery and can never be a viewer target.
+        """
+        index = safe_dir_index(request.form.get("dir"), DIRECTORIES, default=-1)
+        if index is None or not user_can_access_directory(DIRECTORIES[index], session.get("groups", [])):
+            abort(403)
+        path = request.form.get("path", "")
+        name = request.form.get("name", "")
+        if not is_safe_path(path) or not name or "/" in name or "\\" in name:
+            abort(400)
+        if os.path.splitext(name.lower())[1] not in IMAGE_EXT:
+            abort(400)
+        context = {
+            "dir": index, "path": path,
+            "page": request.form.get("page", 1),
+            "per_page": request.form.get("per_page", 100),
+            "q": request.form.get("q", ""),
+            "sort": request.form.get("sort", 1),
+            "order": request.form.get("order", "asc"),
+        }
+
+        target = move_target()
+        if target is None:
+            return warn_and_return_to_viewer(
+                "No target folder selected yet — tap “Select target folder” first.",
+                context, name)
+        dest_index, dest_path = target
+        if not user_can_access_directory(DIRECTORIES[dest_index], session.get("groups", [])):
+            return warn_and_return_to_viewer(
+                "The target folder is no longer available to you — pick another target.",
+                context, name)
+        dest_root = DIRECTORIES[dest_index].root
+        dest_folder = safe_join(dest_root, dest_path)
+        if dest_folder is None or not os.path.isdir(dest_folder):
+            return warn_and_return_to_viewer(
+                "The target folder no longer exists — pick another target.",
+                context, name)
+
+        folder_name = request.form.get("folder_name", "") or ""
+        parent_path = dest_path.rsplit("/", 1)[0] if "/" in dest_path else ""
+        if not is_safe_segment(folder_name):
+            operation_log.record(session.get("username"), "mkdir", "failed",
+                                 destination=dest_folder, item=folder_name,
+                                 detail="Invalid folder name")
+            return warn_and_return_to_viewer(
+                "That is not a valid folder name.", context, name)
+        new_dir = safe_join(dest_root, parent_path, folder_name)
+        if new_dir is None:
+            abort(400)
+        try:
+            os.makedirs(new_dir, exist_ok=False)
+        except FileExistsError:
+            operation_log.record(session.get("username"), "mkdir", "failed",
+                                 destination=new_dir, item=folder_name,
+                                 detail="Folder already exists")
+            return warn_and_return_to_viewer(
+                f"{_display_name(folder_name)} already exists beside the target "
+                "folder — the target was not changed.",
+                context, name)
+        except OSError as error:
+            operation_log.record(session.get("username"), "mkdir", "failed",
+                                 destination=new_dir, item=folder_name,
+                                 detail=str(error))
+            return warn_and_return_to_viewer(
+                f"Could not create the folder: {error}", context, name)
+        operation_log.record(session.get("username"), "mkdir", "complete",
+                             destination=new_dir, item=folder_name)
+
+        session["move_target_dir"] = dest_index
+        session["move_target_path"] = f"{parent_path}/{folder_name}".strip("/")
+        return redirect(viewer_url_for(context, name))
 
     @app.route("/")
     def index():
